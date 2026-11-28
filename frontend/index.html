@@ -1,0 +1,974 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<style>:root{color-scheme:light}body{margin:0}[hidden]{display:none!important}img{max-width:100%}</style>
+</head>
+<body>
+<title>Should-Cost Analyzer</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans+Condensed:wght@500;600;700&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<style>
+/* Layout: инженерный рабочий лист — форма драйверов слева, расчёт и КП справа; на телефоне в одну колонку */
+:root {
+  --bg: #f3f6f8;
+  --surface: #ffffff;
+  --surface-2: #eef2f5;
+  --ink: #16202a;
+  --ink-2: #566472;
+  --line: #d9e0e6;
+  --accent: #1d5c8c;
+  --accent-ink: #ffffff;
+  --accent-soft: #e2edf6;
+  --b-raw: #257de0;
+  --b-conv: #f47230;
+  --b-log: #00b894;
+  --c-disc: #ec4647;
+  --c-margin: #6a4ce2;
+  --c-total: #2b3640;
+  --c-vat: #aab4bd;
+  --good: #0aac23;
+  --warn: #fbb315;
+  --serious: #f18a59;
+  --crit: #dc3c3d;
+  --err-bg: #fdecec;
+  --err-ink: #a12424;
+  --f-display: "IBM Plex Sans Condensed", "Arial Narrow", "Roboto Condensed", system-ui, sans-serif;
+  --f-body: "IBM Plex Sans", "Segoe UI", Roboto, system-ui, sans-serif;
+  --f-mono: "IBM Plex Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  --r: 6px;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #0e141a; --surface: #161f28; --surface-2: #1c2732; --ink: #e6ecf1; --ink-2: #97a4b1; --line: #2a3643;
+    --accent: #5fa3d9; --accent-ink: #0e141a; --accent-soft: #1a2c3c;
+    --b-raw: #338ced; --b-conv: #e76624; --b-log: #00a888; --c-disc: #eb6263; --c-margin: #9887ef;
+    --c-total: #c9d3dc; --c-vat: #5d6873; --err-bg: #3a1c1e; --err-ink: #f3a3a3;
+    color-scheme: dark;
+  }
+}
+:root[data-theme="dark"] {
+  --bg: #0e141a; --surface: #161f28; --surface-2: #1c2732; --ink: #e6ecf1; --ink-2: #97a4b1; --line: #2a3643;
+  --accent: #5fa3d9; --accent-ink: #0e141a; --accent-soft: #1a2c3c;
+  --b-raw: #338ced; --b-conv: #e76624; --b-log: #00a888; --c-disc: #eb6263; --c-margin: #9887ef;
+  --c-total: #c9d3dc; --c-vat: #5d6873; --err-bg: #3a1c1e; --err-ink: #f3a3a3;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+body { background: var(--bg); color: var(--ink); font-family: var(--f-body); font-size: 14px; line-height: 1.5; }
+.wrap { max-width: 1320px; margin: 0 auto; padding-block: 20px 48px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px)); }
+h1, h2, h3 { font-family: var(--f-display); text-wrap: balance; margin: 0; letter-spacing: 0.005em; }
+h1 { font-size: 30px; font-weight: 700; line-height: 1.1; }
+h2 { font-size: 19px; font-weight: 600; }
+h3 { font-size: 15px; font-weight: 600; }
+.num, td.n, .kpi .v { font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
+.muted { color: var(--ink-2); }
+.eyebrow { font-family: var(--f-mono); font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--ink-2); }
+button, input, select { font: inherit; color: inherit; }
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible, label.file:focus-within { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+/* header */
+.top { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; padding-bottom: 18px; border-bottom: 1px solid var(--line); }
+.top .sub { margin-top: 6px; color: var(--ink-2); max-width: 62ch; }
+.seg { display: inline-flex; background: var(--surface-2); border: 1px solid var(--line); border-radius: var(--r); padding: 3px; gap: 2px; flex-wrap: wrap; }
+.seg button { border: 0; background: transparent; padding: 7px 14px; border-radius: 4px; cursor: pointer; font-weight: 500; color: var(--ink-2); }
+.seg button[aria-pressed="true"] { background: var(--surface); color: var(--ink); box-shadow: 0 1px 2px rgba(0,0,0,.12); }
+
+.grid { display: grid; grid-template-columns: 330px minmax(0, 1fr); gap: 24px; margin-top: 20px; align-items: start; }
+@media (max-width: 960px) { .grid { grid-template-columns: minmax(0, 1fr); } }
+
+/* form */
+.panel { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); }
+aside.panel { padding: 16px; display: flex; flex-direction: column; gap: 14px; }
+@media (min-width: 961px) { aside.panel { position: sticky; top: calc(env(safe-area-inset-top, 0px) + 12px); max-height: calc(100vh - 24px); overflow: auto; } }
+.example { font-size: 12.5px; color: var(--ink-2); }
+.field { display: flex; flex-direction: column; gap: 4px; }
+.field label { font-size: 13px; font-weight: 500; display: flex; justify-content: space-between; gap: 8px; }
+.field label .u { font-family: var(--f-mono); font-size: 11.5px; color: var(--ink-2); font-weight: 400; white-space: nowrap; }
+.field input { width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); font-family: var(--f-mono); font-variant-numeric: tabular-nums; }
+.field input::placeholder { color: var(--ink-2); opacity: .75; }
+.field.q input { font-size: 16px; padding: 9px 10px; border-color: var(--accent); }
+.field.bad input { border-color: var(--crit); background: var(--err-bg); }
+.field .msg { font-size: 12px; color: var(--err-ink); }
+.field .src { font-size: 11.5px; color: var(--ink-2); display: flex; gap: 6px; align-items: baseline; }
+.imp { display: inline-block; width: 7px; height: 7px; border-radius: 50%; flex: none; transform: translateY(-1px); }
+.imp.high { background: var(--crit); } .imp.medium { background: var(--serious); } .imp.low { background: var(--c-vat); }
+details.grp { border-top: 1px solid var(--line); padding-top: 10px; }
+details.grp > summary { cursor: pointer; font-family: var(--f-display); font-weight: 600; font-size: 15px; list-style: none; display: flex; justify-content: space-between; align-items: center; }
+details.grp > summary::-webkit-details-marker { display: none; }
+details.grp > summary::after { content: "+"; font-family: var(--f-mono); color: var(--ink-2); }
+details.grp[open] > summary::after { content: "−"; }
+details.grp .fields { display: flex; flex-direction: column; gap: 12px; margin-top: 12px; }
+.btnrow { display: flex; gap: 8px; flex-wrap: wrap; }
+.btn { border: 1px solid var(--line); background: var(--surface); padding: 7px 12px; border-radius: 4px; cursor: pointer; font-weight: 500; font-size: 13px; }
+.btn:hover { border-color: var(--ink-2); }
+.btn.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+.btn.primary:hover { filter: brightness(1.08); }
+.hint { font-size: 12.5px; color: var(--ink-2); background: var(--surface-2); border-radius: 4px; padding: 8px 10px; }
+
+/* results */
+main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+.kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+@media (max-width: 720px) { .kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+.kpi { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 12px 14px; min-width: 0; }
+.kpi.lead { border-color: var(--accent); background: var(--accent-soft); }
+.kpi .l { font-size: 12px; color: var(--ink-2); }
+.kpi .v { font-size: 22px; font-weight: 500; margin-top: 2px; overflow-wrap: anywhere; }
+.kpi .d { font-size: 12px; color: var(--ink-2); margin-top: 2px; }
+.alert { border-radius: var(--r); padding: 10px 14px; border: 1px solid; font-size: 13.5px; }
+.alert.err { background: var(--err-bg); border-color: color-mix(in srgb, var(--crit) 45%, transparent); color: var(--err-ink); }
+.alert.warn { background: color-mix(in srgb, var(--warn) 13%, var(--surface)); border-color: color-mix(in srgb, var(--warn) 55%, transparent); }
+.alert.info { background: var(--surface-2); border-color: var(--line); }
+.alert.ok { background: color-mix(in srgb, var(--good) 10%, var(--surface)); border-color: color-mix(in srgb, var(--good) 45%, transparent); }
+.alert ul { margin: 6px 0 0; padding-left: 18px; }
+.alert details summary { cursor: pointer; margin-top: 4px; color: var(--ink-2); font-size: 12.5px; }
+
+.tabs { display: flex; gap: 4px; border-bottom: 1px solid var(--line); overflow-x: auto; }
+.tabs button { border: 0; background: none; padding: 10px 14px; cursor: pointer; font-family: var(--f-display); font-weight: 600; font-size: 15px; color: var(--ink-2); border-bottom: 2px solid transparent; margin-bottom: -1px; white-space: nowrap; }
+.tabs button[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 16px; display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.card-head { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.toggles { display: flex; gap: 14px; flex-wrap: wrap; font-size: 13px; }
+.toggles label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+.stack { display: flex; flex-direction: column; gap: 16px; }
+
+/* charts (HTML rows) */
+.chart { display: flex; flex-direction: column; }
+.crow { display: grid; grid-template-columns: minmax(110px, 30%) minmax(0, 1fr) 104px; align-items: center; column-gap: 10px; min-height: 30px; }
+.crow .lab { font-size: 12.5px; color: var(--ink-2); text-align: right; line-height: 1.25; overflow-wrap: anywhere; }
+.crow.tot .lab { color: var(--ink); font-weight: 600; }
+.crow .val { font-family: var(--f-mono); font-variant-numeric: tabular-nums; font-size: 12px; line-height: 1.25; min-width: 0; }
+.crow .val span { white-space: nowrap; }
+.crow.tot .val { font-weight: 500; }
+.track { position: relative; height: 30px; }
+.bar { position: absolute; top: 6px; bottom: 6px; border-radius: 2px; min-width: 1px; }
+.band { position: absolute; top: 0; bottom: 0; }
+.vline { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--ink); transform: translateX(-1px); z-index: 2; }
+.tick-sc { position: absolute; top: 3px; bottom: 3px; width: 2px; background: var(--ink); opacity: .55; transform: translateX(-1px); z-index: 2; }
+.gridl { position: absolute; top: 0; bottom: 0; width: 1px; background: var(--line); }
+.axis { position: relative; height: 22px; font-family: var(--f-mono); font-size: 11px; color: var(--ink-2); }
+.axis span { position: absolute; transform: translateX(-50%); white-space: nowrap; top: 4px; }
+.legend { display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 12px; color: var(--ink-2); }
+.legend i { display: inline-block; width: 11px; height: 11px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }
+.legend i.line { width: 3px; height: 13px; background: var(--ink); border-radius: 0; }
+@media (max-width: 560px) {
+  .crow { grid-template-columns: minmax(0, 1fr) 92px; }
+  .crow .lab { grid-column: 1 / -1; text-align: left; padding-top: 6px; }
+}
+.dist { position: relative; height: 150px; margin: 0 4px; overflow: hidden; }
+.dist .box { position: absolute; top: 55px; height: 44px; border: 1.5px solid var(--ink-2); background: var(--accent-soft); border-radius: 2px; }
+.dist .med { position: absolute; top: 55px; height: 44px; width: 2px; background: var(--ink-2); }
+.dist .whisk { position: absolute; top: 76px; height: 1.5px; background: var(--ink-2); }
+.dist .cap { position: absolute; top: 66px; height: 22px; width: 1.5px; background: var(--ink-2); }
+.dist .dot { position: absolute; width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--surface); transform: translate(-50%, -50%); z-index: 3; }
+.dist .note { position: absolute; font-size: 11.5px; text-align: center; transform: translateX(-50%); line-height: 1.25; max-width: 34%; overflow-wrap: anywhere; }
+.dist .vline { top: 18px; bottom: 18px; }
+
+/* tables */
+.tw { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { font-weight: 600; font-size: 12px; color: var(--ink-2); white-space: nowrap; }
+td.n, th.n { text-align: right; white-space: nowrap; }
+tr.cur td { background: var(--accent-soft); }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px 2px 6px; border-radius: 999px; font-size: 12px; font-weight: 500; white-space: nowrap; border: 1px solid; }
+.chip b { font-family: var(--f-mono); font-size: 11px; width: 15px; height: 15px; border-radius: 50%; display: inline-grid; place-items: center; color: #fff; }
+.st-fair { background: color-mix(in srgb, var(--good) 12%, var(--surface)); border-color: color-mix(in srgb, var(--good) 45%, transparent); } .st-fair b { background: var(--good); }
+.st-review { background: color-mix(in srgb, var(--warn) 16%, var(--surface)); border-color: color-mix(in srgb, var(--warn) 60%, transparent); } .st-review b { background: var(--warn); color: #0b0b0b; }
+.st-below { background: color-mix(in srgb, var(--serious) 15%, var(--surface)); border-color: color-mix(in srgb, var(--serious) 55%, transparent); } .st-below b { background: var(--serious); }
+.st-over { background: color-mix(in srgb, var(--crit) 13%, var(--surface)); border-color: color-mix(in srgb, var(--crit) 50%, transparent); } .st-over b { background: var(--crit); }
+.qctl { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+label.file { position: relative; overflow: hidden; }
+label.file input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
+.seed { display: inline-flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--ink-2); }
+.seed input { width: 64px; padding: 6px 8px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); font-family: var(--f-mono); }
+.cfg { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin-top: 10px; }
+.formula { font-family: var(--f-mono); font-size: 13px; background: var(--surface-2); border-radius: 4px; padding: 10px 12px; overflow-x: auto; white-space: pre; line-height: 1.7; }
+.prose { max-width: 75ch; }
+.prose p { margin: 0 0 8px; }
+.prose ul { margin: 0; padding-left: 18px; }
+.prose li { margin-bottom: 4px; }
+code { font-family: var(--f-mono); font-size: 12.5px; background: var(--surface-2); padding: 1px 5px; border-radius: 3px; }
+.foot { margin-top: 28px; font-size: 12px; color: var(--ink-2); border-top: 1px solid var(--line); padding-top: 12px; }
+@media (prefers-reduced-motion: no-preference) { .bar, .dot { transition: left .25s ease, width .25s ease; } }
+</style>
+
+<div class="wrap">
+  <header class="top">
+    <div>
+      <div class="eyebrow">Procurement · Should-Cost · Анализ КП</div>
+      <h1>Should-Cost Analyzer</h1>
+      <p class="sub">Справедливая цена закупки, собранная из драйверов затрат, и сравнение с ней коммерческих предложений поставщиков. Все суммы в тенге без НДС.</p>
+    </div>
+    <div class="seg" id="cats" role="group" aria-label="Категория закупки"></div>
+  </header>
+
+  <div class="grid">
+    <aside class="panel" id="form" aria-label="Параметры расчёта"></aside>
+    <main>
+      <div id="errors"></div>
+      <div class="kpis" id="kpis"></div>
+      <div id="proxy"></div>
+      <nav class="tabs" role="tablist" id="tabs">
+        <button role="tab" data-tab="should-cost">Should-Cost</button>
+        <button role="tab" data-tab="quotes">Анализ КП</button>
+        <button role="tab" data-tab="sensitivity">Чувствительность</button>
+        <button role="tab" data-tab="methodology">Методология</button>
+      </nav>
+      <section id="tab-should-cost" class="stack" role="tabpanel"></section>
+      <section id="tab-quotes" class="stack" role="tabpanel" hidden></section>
+      <section id="tab-sensitivity" class="stack" role="tabpanel" hidden></section>
+      <section id="tab-methodology" class="stack" role="tabpanel" hidden></section>
+    </main>
+  </div>
+  <p class="foot">Значения по умолчанию — демонстрационные ориентиры, не рыночные котировки. Демо-КП сгенерированы, названия поставщиков вымышлены. Методология и тесты — в репозитории проекта (папка <code>docs/</code>).</p>
+</div>
+
+<script>
+"use strict";
+const P = {"_meta":{"version":"1.0","calc_currency":"KZT","price_basis":"Цены сравниваются без НДС (net). НДС показывается справочно.","updated":"2026-11-28","note":"Все значения default — прокси для демо, а не рыночные котировки. Перед использованием заменить на данные из ERP / прайс-листов / биржевых индексов."},"common":{"fx_rate":{"label":"Курс USD→KZT","unit":"KZT/USD","default":520.0,"min":0.0001,"max":5000,"impact":"high","source":"Нацбанк РК, официальный курс на дату расчёта"},"duty_rate":{"label":"Таможенная пошлина","unit":"доля","default":0.0,"min":0.0,"max":1.0,"impact":"medium","source":"ЕТТ ЕАЭС по коду ТН ВЭД"},"vat_rate":{"label":"НДС","unit":"доля","default":0.16,"min":0.0,"max":0.5,"impact":"low","source":"Налоговый кодекс РК (ставка 2026)"},"overhead_rate":{"label":"Накладные расходы поставщика","unit":"доля","default":0.05,"min":0.0,"max":1.0,"impact":"medium","source":"Бенчмарк SG&A по отрасли / финотчётность поставщиков"},"target_margin":{"label":"Целевая маржа поставщика","unit":"доля","default":0.08,"min":0.0,"max":1.0,"impact":"high","source":"Бенчмарк EBIT-маржи отрасли"},"max_discount":{"label":"Потолок скидки за объём","unit":"доля","default":0.15,"min":0.0,"max":0.5,"impact":"medium","source":"Политика категории (BRD BR-06)"}},"categories":{"metal":{"name":"Металлопрокат","unit":"т","unit_long":"тонна","example":"Арматура А500С Ø12, доставка ЖД до склада в РК","default_quantity":120,"discount":{"model":"tiered","tiers":[[0,0.0],[50,0.02],[200,0.05],[500,0.08],[1000,0.12]]},"overrides":{"overhead_rate":0.05,"target_margin":0.08,"duty_rate":0.0},"params":{"base_price_usd":{"label":"Рыночная цена","unit":"USD/т","default":560.0,"min":0.0,"max":10000,"impact":"high","source":"Биржевой индекс (LME/Metal Expert), прайс меткомбината"},"grade_premium_pct":{"label":"Надбавка за марку/профиль","unit":"доля","default":0.04,"min":0.0,"max":1.0,"impact":"medium","source":"Прайс-лист производителя, экстры за марку стали"},"processing_cost_per_t":{"label":"Переработка (резка/гибка)","unit":"KZT/т","default":12000.0,"min":0.0,"max":1000000,"impact":"low","source":"Прайс металлобазы / сервисного центра"},"distance_km":{"label":"Расстояние доставки","unit":"км","default":1200.0,"min":0.0,"max":20000,"impact":"medium","source":"Маршрут ЖД (Тарифное руководство), карта"},"tariff_per_tkm":{"label":"Тариф перевозки","unit":"KZT/(т·км)","default":11.0,"min":0.0,"max":1000,"impact":"medium","source":"Тарифы КТЖ / экспедитора"},"fixed_order_cost":{"label":"Фикс. расходы на партию (погрузка, документы)","unit":"KZT/партия","default":180000.0,"min":0.0,"max":100000000,"impact":"low","source":"Счета экспедитора за прошлые поставки"}}},"logistics":{"name":"Авто/ЖД логистика","unit":"рейс","unit_long":"рейс (отправка)","example":"Автоперевозка FTL Алматы → Астана, 20 т / 82 м³","default_quantity":24,"discount":{"model":"log","k":0.03,"q0":5},"overrides":{"overhead_rate":0.07,"target_margin":0.1,"duty_rate":0.0},"params":{"rate_per_km":{"label":"Базовая ставка на 1 ТС","unit":"KZT/км","default":420.0,"min":0.0,"max":100000,"impact":"high","source":"Тарифы перевозчиков, биржи грузов (ATI и аналоги)"},"distance_km":{"label":"Расстояние маршрута","unit":"км","default":1250.0,"min":0.0,"max":20000,"impact":"high","source":"Маршрутизатор / карта"},"cargo_weight_t":{"label":"Вес груза на отправку","unit":"т","default":18.0,"min":0.0,"max":10000,"impact":"medium","source":"Спецификация отгрузки / ERP"},"cargo_volume_m3":{"label":"Объём груза на отправку","unit":"м³","default":60.0,"min":0.0,"max":100000,"impact":"medium","source":"Спецификация отгрузки / ERP"},"truck_capacity_t":{"label":"Грузоподъёмность ТС","unit":"т","default":20.0,"min":0.001,"max":1000,"impact":"medium","source":"Тип ТС (еврофура)"},"truck_capacity_m3":{"label":"Вместимость ТС","unit":"м³","default":82.0,"min":0.001,"max":10000,"impact":"medium","source":"Тип ТС (еврофура)"},"fuel_surcharge_pct":{"label":"Топливная надбавка","unit":"доля","default":0.12,"min":0.0,"max":2.0,"impact":"medium","source":"Индекс цен на ДТ, условия договора"},"route_fees_per_truck":{"label":"Сборы на маршруте (платные дороги, терминалы)","unit":"KZT/ТС","default":28000.0,"min":0.0,"max":10000000,"impact":"low","source":"Тарифы платных дорог, терминалов"}},"exclude_common":["fx_rate"]},"it_hardware":{"name":"IT-оборудование","unit":"шт","unit_long":"единица оборудования","example":"Сервер 2U, 2×CPU, 256 GB RAM, 4×1.92 TB SSD","default_quantity":20,"discount":{"model":"tiered","tiers":[[0,0.0],[10,0.03],[25,0.06],[50,0.09],[100,0.12]]},"overrides":{"overhead_rate":0.04,"target_margin":0.07,"duty_rate":0.0},"params":{"list_price_usd":{"label":"Прайс конфигурации (list)","unit":"USD/шт","default":9800.0,"min":0.0,"max":10000000,"impact":"high","source":"Конфигуратор / прайс-лист вендора"},"partner_discount_pct":{"label":"Партнёрская скидка от прайса","unit":"доля","default":0.25,"min":0.0,"max":0.95,"impact":"high","source":"Deal registration, история закупок"},"warranty_pct":{"label":"Гарантия/сервис (доля от железа)","unit":"доля","default":0.08,"min":0.0,"max":2.0,"impact":"medium","source":"Прайс сервисных пакетов вендора"},"insurance_pct":{"label":"Страховка груза (доля от стоимости)","unit":"доля","default":0.004,"min":0.0,"max":0.2,"impact":"low","source":"Тарифы страховщика"},"freight_usd_per_unit":{"label":"Доставка","unit":"USD/шт","default":140.0,"min":0.0,"max":100000,"impact":"low","source":"Ставки экспресс/авиа-перевозчика"}}}}};
+const CATS = P.categories;
+const HARD_MAX_DISCOUNT = 0.5;
+const B_RAW = "Raw / Component", B_CONV = "Conversion / Processing", B_LOG = "Logistics & Duties";
+const BUCKET_VAR = { [B_RAW]: "--b-raw", [B_CONV]: "--b-conv", [B_LOG]: "--b-log" };
+const ST = {
+  FAIR: { key: "fair", label: "Fair / Competitive", icon: "✓", color: "--good" },
+  REVIEW: { key: "review", label: "Review Required", icon: "!", color: "--warn" },
+  BELOW: { key: "below", label: "Below Corridor / Verify", icon: "?", color: "--serious" },
+  OVER: { key: "over", label: "Overpriced / Anomaly", icon: "✕", color: "--crit" },
+};
+const ST_ORDER = [ST.FAIR, ST.BELOW, ST.REVIEW, ST.OVER];
+const IMPACT = { high: "высокое", medium: "среднее", low: "низкое" };
+
+/* ---------- форматирование ---------- */
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmtInt = v => isFinite(v) ? Math.round(v).toLocaleString("ru-RU") : "—";
+const money = v => fmtInt(v) + " ₸";
+const dec = (v, d) => v.toFixed(d).replace(".", ",");
+function fmtShort(v) {
+  if (!isFinite(v)) return "—";
+  const a = Math.abs(v);
+  if (a >= 1e9) return dec(v / 1e9, 2) + " млрд";
+  if (a >= 1e6) return dec(v / 1e6, 2) + " млн";
+  if (a >= 1e4) return dec(v / 1e3, 1) + " тыс.";
+  return fmtInt(v);
+}
+const pct = (v, d = 1) => isFinite(v) ? (v > 0 ? "+" : v < 0 ? "−" : "") + dec(Math.abs(v), d) + "%" : "—";
+const fmtG = v => (Math.round(v * 1e6) / 1e6).toLocaleString("ru-RU", { maximumFractionDigits: 6 });
+const cssv = name => `var(${name})`;
+
+/* ---------- расчётное ядро (порт src/pricing_engine.py) ---------- */
+function parseNum(v) {
+  if (v === null || v === undefined) return NaN;
+  if (typeof v === "number") return v;
+  let s = String(v).trim().replace(/[   ]/g, "");
+  if (!s) return NaN;
+  if (s.includes(",") && s.includes(".")) s = s.replace(/,/g, ""); else s = s.replace(",", ".");
+  return /^[-+]?(\d+\.?\d*|\.\d+)(e[-+]?\d+)?$/i.test(s) ? parseFloat(s) : NaN;
+}
+const isBlank = v => v === null || v === undefined || (typeof v === "string" && v.trim() === "") || (typeof v === "number" && isNaN(v));
+
+function specs(cat) {
+  const c = CATS[cat], ex = new Set(c.exclude_common || []), out = {};
+  for (const [k, s] of Object.entries(P.common)) {
+    if (ex.has(k)) continue;
+    out[k] = { ...s, group: "common", default: (c.overrides && k in c.overrides) ? c.overrides[k] : s.default };
+  }
+  for (const [k, s] of Object.entries(c.params)) out[k] = { ...s, group: "category" };
+  return out;
+}
+
+function volumeDiscount(q, cfg, maxd) {
+  const cap = Math.min(Math.max(maxd, 0), HARD_MAX_DISCOUNT);
+  if (q <= 0) return 0;
+  let d = 0;
+  if (cfg.model === "tiered") { for (const [t, x] of [...cfg.tiers].sort((a, b) => a[0] - b[0])) if (q >= t) d = x; }
+  else d = q > cfg.q0 ? cfg.k * Math.log(q / cfg.q0) : 0;
+  return Math.min(Math.max(d, 0), cap);
+}
+const r9 = x => Math.round(x * 1e9) / 1e9;
+function trucksNeeded(w, vol, ct, cm) {
+  return Math.max(1, ct > 0 ? Math.ceil(r9(w / ct)) : 1, cm > 0 ? Math.ceil(r9(vol / cm)) : 1);
+}
+const MODELS = {
+  metal(v, q) {
+    const raw = v.base_price_usd * v.fx_rate, prem = raw * v.grade_premium_pct, proc = v.processing_cost_per_t;
+    const oh = v.overhead_rate * (raw + prem + proc), fr = v.distance_km * v.tariff_per_tkm, fix = v.fixed_order_cost / q;
+    const duty = v.duty_rate * (raw + prem + proc + fr);
+    return [["Металл по рынку", B_RAW, raw], ["Надбавка за марку/профиль", B_CONV, prem], ["Переработка", B_CONV, proc],
+      ["Накладные", B_CONV, oh], ["Доставка (т·км)", B_LOG, fr], ["Фикс. расходы на партию", B_LOG, fix], ["Пошлина", B_LOG, duty]];
+  },
+  logistics(v) {
+    const n = trucksNeeded(v.cargo_weight_t, v.cargo_volume_m3, v.truck_capacity_t, v.truck_capacity_m3);
+    const lh = n * v.rate_per_km * v.distance_km, fuel = lh * v.fuel_surcharge_pct, oh = v.overhead_rate * (lh + fuel);
+    return [[`Линейная ставка (${n} ТС)`, B_RAW, lh], ["Топливная надбавка", B_CONV, fuel], ["Накладные экспедитора", B_CONV, oh],
+      ["Сборы на маршруте", B_LOG, n * v.route_fees_per_truck], ["Пошлина", B_LOG, v.duty_rate * lh]];
+  },
+  it_hardware(v) {
+    const hw = v.list_price_usd * (1 - v.partner_discount_pct) * v.fx_rate, war = hw * v.warranty_pct;
+    const oh = v.overhead_rate * (hw + war), fr = v.freight_usd_per_unit * v.fx_rate, ins = v.insurance_pct * hw;
+    return [["Железо (net от прайса)", B_RAW, hw], ["Гарантия / сервис", B_CONV, war], ["Накладные дистрибьютора", B_CONV, oh],
+      ["Доставка", B_LOG, fr], ["Страховка", B_LOG, ins], ["Пошлина", B_LOG, v.duty_rate * (hw + fr + ins)]];
+  },
+};
+
+function calculate(cat, qRaw, inputs) {
+  const sp = specs(cat), errors = [], values = {}, assumptions = [];
+  let q = NaN;
+  if (isBlank(qRaw)) errors.push({ key: "quantity", msg: "Объём закупки обязателен." });
+  else {
+    q = parseNum(qRaw);
+    if (!isFinite(q)) errors.push({ key: "quantity", msg: `Объём закупки должен быть числом, получено «${qRaw}».` });
+    else if (q <= 0) errors.push({ key: "quantity", msg: `Объём закупки должен быть больше 0 (получено ${fmtG(q)}). Расчёт заблокирован.` });
+  }
+  for (const [k, s] of Object.entries(sp)) {
+    const raw = inputs[k];
+    if (isBlank(raw)) { values[k] = s.default; assumptions.push({ key: k, ...s, value: s.default }); continue; }
+    const x = typeof raw === "number" ? raw : parseNum(raw);
+    const show = s.unit === "доля" ? fmtG(x * 100) + "%" : fmtG(x);
+    if (!isFinite(x)) { errors.push({ key: k, msg: `Значение «${s.label}» должно быть числом.` }); continue; }
+    if (x < s.min) { errors.push({ key: k, msg: s.min === 0 ? `Значение «${s.label}» не может быть отрицательным (${show}).` : `Значение «${s.label}» должно быть больше 0.` }); continue; }
+    if (x > s.max) { errors.push({ key: k, msg: `Значение «${s.label}» выше допустимого (${show}).` }); continue; }
+    values[k] = x;
+  }
+  if (values.max_discount > HARD_MAX_DISCOUNT) errors.push({ key: "max_discount", msg: "Потолок скидки не может превышать 50%." });
+  if (errors.length) return { errors };
+  const items = MODELS[cat](values, q).map(([name, bucket, value]) => ({ name, bucket, value }));
+  const discount = volumeDiscount(q, CATS[cat].discount, values.max_discount);
+  const base = items.reduce((a, b) => a + b.value, 0), m = values.target_margin, vf = 1 - discount;
+  const unit = base * vf * (1 + m), vat = unit * values.vat_rate;
+  const warnings = [];
+  if (values.max_discount > 0 && discount >= values.max_discount) warnings.push(`Скидка за объём достигла потолка ${dec(values.max_discount * 100, 0)}% (BR-06).`);
+  return { errors: [], cat, q, items, values, assumptions, discount, margin: m, base, discAmt: base * discount,
+    marginAmt: base * vf * m, unit, vatRate: values.vat_rate, vat, gross: unit + vat, total: unit * q, totalGross: (unit + vat) * q, warnings };
+}
+
+function sensitivity(cat, q, values, delta) {
+  const base = calculate(cat, q, values), sp = specs(cat), rows = [];
+  for (const [k, val] of Object.entries(base.values)) {
+    if (k === "vat_rate" || k === "max_discount") continue;
+    const s = sp[k], clip = x => Math.min(Math.max(x, s.min), s.max);
+    const lo = calculate(cat, q, { ...values, [k]: clip(val * (1 - delta)) }).unit;
+    const hi = calculate(cat, q, { ...values, [k]: clip(val * (1 + delta)) }).unit;
+    rows.push({ key: k, label: s.label, unitLabel: s.unit, value: val, lo, hi, dlo: lo - base.unit, dhi: hi - base.unit,
+      swing: Math.abs(hi - lo), swingPct: Math.abs(hi - lo) / base.unit * 100 });
+  }
+  return rows.sort((a, b) => b.swing - a.swing);
+}
+
+/* ---------- анализ КП (порт src/quote_analyzer.py) ---------- */
+const REQUIRED = ["supplier_name", "unit_price", "quantity", "delivery_days"];
+const OPTIONAL = { incoterms: "n/a", payment_terms_days: 0 };
+
+function parseCSV(text) {
+  text = text.replace(/^﻿/, "");
+  const first = text.split(/\r?\n/)[0] || "";
+  const delim = first.split(";").length > first.split(",").length ? ";" : ",";
+  const rows = []; let row = [], f = "", inQ = false;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (inQ) {
+      if (c === '"') { if (text[i + 1] === '"') { f += '"'; i++; } else inQ = false; }
+      else f += c;
+    } else if (c === '"') inQ = true;
+    else if (c === delim) { row.push(f); f = ""; }
+    else if (c === "\n" || c === "\r") { if (c === "\r" && text[i + 1] === "\n") i++; row.push(f); rows.push(row); row = []; f = ""; }
+    else f += c;
+  }
+  if (f !== "" || row.length) { row.push(f); rows.push(row); }
+  if (!rows.length) return [];
+  const head = rows[0];
+  return { headers: head, rows: rows.slice(1).map(r => Object.fromEntries(head.map((h, i) => [h, r[i] ?? ""]))) };
+}
+
+function cleanQuotes(table) {
+  if (!table || !table.headers || !table.headers.length) throw new Error("Файл пуст или не содержит колонок.");
+  const norm = h => String(h).trim().toLowerCase().replace(/\s+/g, "_");
+  const headers = table.headers.map(norm);
+  const missing = REQUIRED.filter(c => !headers.includes(c));
+  if (missing.length) throw new Error(`Отсутствуют обязательные колонки: ${missing.join(", ")}. Ожидаются: ${REQUIRED.join(", ")} (+ опционально incoterms, payment_terms_days).`);
+  const warnings = [];
+  for (const [c, d] of Object.entries(OPTIONAL)) if (!headers.includes(c)) warnings.push(`Колонка «${c}» отсутствует — подставлено «${d}» (допущение).`);
+  let rows = table.rows.map(r => Object.fromEntries(Object.entries(r).map(([k, v]) => [norm(k), v])));
+  rows = rows.filter(r => Object.values(r).some(v => !isBlank(v)));
+  let ptMissing = 0;
+  const good = [], bad = [];
+  rows.forEach((r, i) => {
+    const q = {
+      source_row: i + 2, supplier_name: isBlank(r.supplier_name) ? "" : String(r.supplier_name).trim(),
+      unit_price: parseNum(r.unit_price), quantity: parseNum(r.quantity), delivery_days: parseNum(r.delivery_days),
+      incoterms: isBlank(r.incoterms) ? "n/a" : String(r.incoterms).trim(),
+      payment_terms_days: isBlank(r.payment_terms_days) ? NaN : parseNum(r.payment_terms_days),
+    };
+    if (isNaN(q.payment_terms_days)) { if (headers.includes("payment_terms_days")) ptMissing++; q.payment_terms_days = 0; }
+    const why = [];
+    if (!q.supplier_name) why.push("нет имени поставщика");
+    if (isNaN(q.unit_price)) why.push("пустая/нечисловая цена"); else if (q.unit_price <= 0) why.push("цена ≤ 0");
+    if (isNaN(q.quantity)) why.push("пустое/нечисловое количество"); else if (q.quantity <= 0) why.push("количество ≤ 0");
+    if (isNaN(q.delivery_days)) why.push("пустой/нечисловой срок поставки"); else if (q.delivery_days < 0) why.push("срок поставки < 0");
+    if (q.payment_terms_days < 0) why.push("отсрочка < 0");
+    if (why.length) bad.push({ ...q, raw: r, reason: why.join("; ") }); else good.push(q);
+  });
+  if (ptMissing) warnings.push(`Пустые условия оплаты в ${ptMissing} стр. — принята предоплата (0 дн.).`);
+  if (bad.length) warnings.push(`Пропущено строк: ${bad.length} из ${rows.length}. Причины — в таблице «Исключённые строки».`);
+  if (!good.length) throw new Error("В файле нет ни одной валидной строки КП. " + warnings.join(" "));
+  return { quotes: good, rejected: bad, warnings };
+}
+
+function classify(p, z, cfg) {
+  p = Math.round(p * 1e6) / 1e6;
+  const zok = isFinite(z);
+  if (p > cfg.review || (zok && z > cfg.z)) return ST.OVER;
+  if (p < cfg.lower || (zok && z < -cfg.z)) return ST.BELOW;
+  if (p > cfg.upper) return ST.REVIEW;
+  return ST.FAIR;
+}
+function zScores(prices, minN = 3) {
+  const n = prices.length;
+  if (n < minN) return prices.map(() => NaN);
+  const mean = prices.reduce((a, b) => a + b, 0) / n;
+  const sd = Math.sqrt(prices.reduce((a, b) => a + (b - mean) ** 2, 0) / (n - 1));
+  if (!isFinite(sd) || sd < 1e-9 * Math.max(1, Math.abs(mean))) return prices.map(() => NaN);
+  return prices.map(p => (p - mean) / sd);
+}
+function analyze(quotes, scFn, cfg) {
+  const z = zScores(quotes.map(q => q.unit_price));
+  const rows = quotes.map((q, i) => {
+    const sc = scFn(q.quantity), abs = q.unit_price - sc, p = abs / sc * 100;
+    return { ...q, sc, total: q.unit_price * q.quantity, abs, pct: p, z: z[i], status: classify(p, z[i], cfg),
+      eff: q.unit_price / (1 + cfg.coc * q.payment_terms_days / 365) };
+  });
+  rows.forEach(r => { r.rank = 1 + rows.filter(o => o.eff < r.eff - 1e-9).length; });
+  return rows.sort((a, b) => a.rank - b.rank || a.delivery_days - b.delivery_days);
+}
+function savings(rows, Q, sc) {
+  let pool = rows.filter(r => r.status === ST.FAIR || r.status === ST.REVIEW);
+  if (!pool.length) pool = rows.filter(r => r.status !== ST.OVER);
+  if (!pool.length) pool = rows;
+  const best = [...pool].sort((a, b) => a.rank - b.rank)[0];
+  const prices = rows.map(r => r.unit_price), max = Math.max(...prices), avg = prices.reduce((a, b) => a + b, 0) / prices.length;
+  const gap = Math.max(0, best.unit_price - sc);
+  return { best, vsMax: (max - best.unit_price) * Q, vsAvg: (avg - best.unit_price) * Q, potential: gap * Q, potentialPct: gap / best.unit_price * 100 };
+}
+
+/* ---------- генератор демо-КП (порт src/data_generator.py) ---------- */
+const SUPPLIERS = {
+  metal: ["СтальИнвест", "KazMetal Trade", "Евразия Прокат", "Арматура-Центр", "МеталлСнаб KZ", "Uralsteel Supply", "Темір Сервис", "ПромМеталл Астана"],
+  logistics: ["Жол Транс", "Steppe Logistics", "КазТрансЭкспедиция", "Silk Way Cargo", "Asia Freight KZ", "Тұран Логистик", "Express Line", "Global Route"],
+  it_hardware: ["TechDistribution", "Astana IT Solutions", "Server Pro KZ", "Digital Systems", "NetPoint", "Integra Group", "CloudHard", "Систем Интегратор"],
+};
+const DAYS = { metal: [7, 30], logistics: [1, 5], it_hardware: [14, 60] };
+const INCO = { metal: ["DAP", "FCA", "CPT", "DAP"], logistics: ["n/a"], it_hardware: ["DDP", "DAP", "CIP"] };
+const ROUND = { metal: 100, logistics: 500, it_hardware: 1000 };
+function rng(seed) {
+  let a = (seed >>> 0) || 1;
+  const u = () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+  const normal = (m, s) => m + s * Math.sqrt(-2 * Math.log(1 - u())) * Math.cos(2 * Math.PI * u());
+  return { u, normal, int: (lo, hi) => lo + Math.floor(u() * (hi - lo + 1)), pick: arr => arr[Math.floor(u() * arr.length)] };
+}
+function generateQuotes(cat, sc, Q, n, seed) {
+  const R = rng(seed), names = [...SUPPLIERS[cat]];
+  for (let i = names.length - 1; i > 0; i--) { const j = Math.floor(R.u() * (i + 1)); [names[i], names[j]] = [names[j], names[i]]; }
+  n = Math.max(1, Math.min(n, names.length));
+  const mk = Array.from({ length: n }, () => Math.min(0.18, Math.max(-0.04, R.normal(0.06, 0.06))));
+  if (n >= 4) mk[n - 1] = 0.30 + R.u() * 0.10;
+  if (n >= 5) mk[n - 2] = -0.12 + R.u() * 0.03;
+  const step = ROUND[cat], [lo, hi] = DAYS[cat];
+  return mk.map((m, i) => ({
+    supplier_name: names[i], unit_price: Math.round(sc * (1 + m) / step) * step,
+    quantity: (i === 1 && n >= 3) ? Math.max(1, Math.round(Q * 0.5)) : Q,
+    delivery_days: R.int(lo, hi), incoterms: R.pick(INCO[cat]), payment_terms_days: R.pick([0, 30, 45, 60, 90]),
+  }));
+}
+function addDirty(rows) {
+  const r0 = rows[0];
+  return [...rows,
+    { supplier_name: "Без цены ТОО", unit_price: "", quantity: r0.quantity, delivery_days: 10, incoterms: "DAP", payment_terms_days: 30 },
+    { supplier_name: "Ошибка ввода", unit_price: -r0.unit_price, quantity: r0.quantity, delivery_days: 12, incoterms: "DAP", payment_terms_days: 0 },
+    { supplier_name: "Нулевой объём", unit_price: r0.unit_price, quantity: 0, delivery_days: 9, incoterms: "FCA", payment_terms_days: 0 },
+    { supplier_name: "", unit_price: r0.unit_price, quantity: r0.quantity, delivery_days: 15, incoterms: "DAP", payment_terms_days: 45 }];
+}
+const toTable = rows => ({ headers: ["supplier_name", "unit_price", "quantity", "delivery_days", "incoterms", "payment_terms_days"], rows });
+
+/* ---------- состояние ---------- */
+const state = {
+  cat: "metal", tab: "should-cost",
+  inputs: Object.fromEntries(Object.keys(CATS).map(c => [c, { quantity: String(CATS[c].default_quantity) }])),
+  quotes: {}, seed: 42, vatInWf: false, wfTotal: false, delta: 0.10, reprice: true,
+  cfg: { lower: -5, upper: 8, review: 20, z: 2, coc: 0.16 },
+};
+let result = null;
+
+/* ---------- форма ---------- */
+function fieldHTML(k, s, val, err) {
+  const share = s.unit === "доля", unit = share ? "%" : s.unit;
+  const def = share ? fmtG(s.default * 100) : fmtG(s.default);
+  return `<div class="field${err ? " bad" : ""}">
+    <label for="f-${k}"><span>${esc(s.label)}</span><span class="u">${esc(unit)}</span></label>
+    <input id="f-${k}" data-k="${k}" inputmode="decimal" autocomplete="off" placeholder="proxy: ${def}" value="${esc(val ?? "")}">
+    ${err ? `<div class="msg">${esc(err)}</div>` : `<div class="src"><span class="imp ${s.impact}" title="Влияние: ${IMPACT[s.impact]}"></span><span>${esc(s.source)}</span></div>`}
+  </div>`;
+}
+function renderForm(errs = {}) {
+  const c = CATS[state.cat], sp = specs(state.cat), inp = state.inputs[state.cat];
+  const open = renderForm.commonOpen ? " open" : "";
+  const cats = Object.entries(sp).filter(([, s]) => s.group === "category").map(([k, s]) => fieldHTML(k, s, inp[k], errs[k])).join("");
+  const com = Object.entries(sp).filter(([, s]) => s.group === "common").map(([k, s]) => fieldHTML(k, s, inp[k], errs[k])).join("");
+  document.getElementById("form").innerHTML = `
+    <div><h2>${esc(c.name)}</h2><div class="example">${esc(c.example)}</div></div>
+    <div class="field q${errs.quantity ? " bad" : ""}">
+      <label for="f-quantity"><span>Объём закупки Q</span><span class="u">${esc(c.unit)}</span></label>
+      <input id="f-quantity" data-k="quantity" inputmode="decimal" autocomplete="off" value="${esc(inp.quantity ?? "")}">
+      ${errs.quantity ? `<div class="msg">${esc(errs.quantity)}</div>` : `<div class="src">Обязательное поле. Q ≤ 0 блокирует расчёт.</div>`}
+    </div>
+    <div class="hint">Пустое поле — подставляется справочное значение (proxy), расчёт помечается флагом. Точка цвета — влияние параметра на цену.</div>
+    <details class="grp" open><summary>Драйверы категории</summary><div class="fields">${cats}</div></details>
+    <details class="grp" id="grp-common"${open}><summary>Общие: курс, налоги, маржа</summary><div class="fields">${com}</div></details>
+    <div class="btnrow">
+      <button class="btn" type="button" id="fill">Заполнить справочными</button>
+      <button class="btn" type="button" id="clear">Очистить (всё — proxy)</button>
+    </div>`;
+  document.getElementById("grp-common").addEventListener("toggle", e => { renderForm.commonOpen = e.target.open; });
+}
+function collectInputs() {
+  const sp = specs(state.cat), inp = state.inputs[state.cat], out = { };
+  for (const k of Object.keys(sp)) {
+    const raw = inp[k];
+    if (isBlank(raw)) { out[k] = ""; continue; }
+    const x = parseNum(raw);
+    out[k] = isNaN(x) ? raw : (sp[k].unit === "доля" ? x / 100 : x);
+  }
+  return out;
+}
+
+/* ---------- графики ---------- */
+function niceStep(range, n) {
+  const raw = range / n, mag = 10 ** Math.floor(Math.log10(raw)), f = raw / mag;
+  return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * mag;
+}
+function ticks(lo, hi, n = 5) {
+  if (!(hi > lo)) return [lo];
+  const st = niceStep(hi - lo, n), out = [];
+  for (let t = Math.ceil(lo / st) * st; t <= hi + 1e-9; t += st) out.push(t);
+  return out;
+}
+const pos = (v, lo, hi) => ((v - lo) / (hi - lo)) * 100;
+function axisRow(lo, hi, n = 5, fmt = fmtShort) {
+  const t = ticks(lo, hi, n);
+  return { grid: t.map(x => `<div class="gridl" style="left:${pos(x, lo, hi)}%"></div>`).join(""),
+    axis: `<div class="crow"><div></div><div class="axis">${t.map(x => `<span style="left:${pos(x, lo, hi)}%">${fmt(x)}</span>`).join("")}</div><div></div></div>` };
+}
+
+function waterfallHTML(r) {
+  const mult = state.wfTotal ? r.q : 1, steps = [];
+  r.items.forEach(it => steps.push({ label: it.name, v: it.value * mult, kind: "item", color: BUCKET_VAR[it.bucket] }));
+  steps.push({ label: "Base Cost", v: r.base * mult, kind: "tot" });
+  steps.push({ label: `Скидка за объём (${dec(r.discount * 100, 1)}%)`, v: -r.discAmt * mult, kind: "item", color: "--c-disc" });
+  steps.push({ label: `Маржа (${dec(r.margin * 100, 1)}%)`, v: r.marginAmt * mult, kind: "item", color: "--c-margin" });
+  steps.push({ label: "Should-Cost без НДС", v: r.unit * mult, kind: "tot" });
+  if (state.vatInWf) {
+    steps.push({ label: `НДС (${dec(r.vatRate * 100, 0)}%)`, v: r.vat * mult, kind: "item", color: "--c-vat" });
+    steps.push({ label: "Should-Cost с НДС", v: r.gross * mult, kind: "tot" });
+  }
+  let run = 0;
+  steps.forEach(s => {
+    if (s.kind === "tot") { s.left = 0; s.w = s.v; run = s.v; }
+    else { s.left = s.v >= 0 ? run : run + s.v; s.w = Math.abs(s.v); run += s.v; }
+  });
+  const hi = Math.max(...steps.map(s => s.left + s.w)) * 1.04, ax = axisRow(0, hi);
+  const rows = steps.map(s => `<div class="crow${s.kind === "tot" ? " tot" : ""}">
+      <div class="lab">${esc(s.label)}</div>
+      <div class="track">${ax.grid}<div class="bar" style="left:${pos(s.left, 0, hi)}%;width:${pos(s.w, 0, hi)}%;background:${cssv(s.kind === "tot" ? "--c-total" : s.color)}"></div></div>
+      <div class="val">${s.v < 0 ? "−" + fmtShort(-s.v) : fmtShort(s.v)}</div></div>`).join("");
+  const leg = [["--b-raw", B_RAW], ["--b-conv", B_CONV], ["--b-log", B_LOG], ["--c-disc", "Скидка за объём"], ["--c-margin", "Маржа"], ["--c-total", "Итог / подытог"]]
+    .concat(state.vatInWf ? [["--c-vat", "НДС"]] : []).map(([c, l]) => `<span><i style="background:${cssv(c)}"></i>${esc(l)}</span>`).join("");
+  return `<div class="chart" role="img" aria-label="Каскадная диаграмма Should-Cost">${rows}${ax.axis}</div><div class="legend">${leg}</div>`;
+}
+
+const chip = s => `<span class="chip st-${s.key}"><b aria-hidden="true">${s.icon}</b>${esc(s.label)}</span>`;
+
+function comparisonHTML(rows, sc, cfg, unit) {
+  const sorted = [...rows].sort((a, b) => a.unit_price - b.unit_price);
+  const hi = Math.max(...sorted.map(r => r.unit_price), sc * (1 + cfg.review / 100)) * 1.06, ax = axisRow(0, hi);
+  const fairL = pos(sc * (1 + cfg.lower / 100), 0, hi), fairR = pos(sc * (1 + cfg.upper / 100), 0, hi), revR = pos(sc * (1 + cfg.review / 100), 0, hi);
+  const modeQ = sorted.map(r => r.quantity).sort((a, b) => sorted.filter(r => r.quantity === b).length - sorted.filter(r => r.quantity === a).length)[0];
+  const repriced = sorted.some(r => Math.abs(r.sc - sc) > 1e-6);
+  const body = sorted.map(r => `<div class="crow">
+      <div class="lab">${esc(r.supplier_name)}${r.quantity !== modeQ ? `<br><span class="muted">${fmtG(r.quantity)} ${esc(unit)}</span>` : ""}</div>
+      <div class="track">${ax.grid}
+        <div class="band" style="left:${fairL}%;width:${fairR - fairL}%;background:color-mix(in srgb, var(--good) 11%, transparent)"></div>
+        <div class="band" style="left:${fairR}%;width:${revR - fairR}%;background:color-mix(in srgb, var(--warn) 12%, transparent)"></div>
+        <div class="bar" style="left:0;width:${pos(r.unit_price, 0, hi)}%;background:${cssv(r.status.color)}"></div>
+        <div class="vline" style="left:${pos(sc, 0, hi)}%"></div>
+        ${Math.abs(r.sc - sc) > 1e-6 ? `<div class="tick-sc" style="left:${pos(r.sc, 0, hi)}%" title="Should-Cost под объём КП: ${money(r.sc)}"></div>` : ""}
+      </div>
+      <div class="val"><span>${fmtShort(r.unit_price)}</span> <span class="muted">${pct(r.pct)} ${r.status.icon}</span></div></div>`).join("");
+  const present = ST_ORDER.filter(s => sorted.some(r => r.status === s));
+  const leg = `<span><i class="line"></i>Should-Cost ${money(sc)}</span>
+    <span><i style="background:color-mix(in srgb, var(--good) 22%, transparent)"></i>Коридор Fair (${pct(cfg.lower, 0)}…${pct(cfg.upper, 0)})</span>
+    <span><i style="background:color-mix(in srgb, var(--warn) 25%, transparent)"></i>Зона Review (до ${pct(cfg.review, 0)})</span>
+    ${repriced ? `<span><i class="line" style="opacity:.55"></i>Should-Cost под объём КП</span>` : ""}
+    ${present.map(s => `<span><i style="background:${cssv(s.color)}"></i>${s.icon} ${esc(s.label)}</span>`).join("")}`;
+  return `<div class="chart" role="img" aria-label="Сравнение КП с Should-Cost">${body}${ax.axis}</div><div class="legend">${leg}</div>`;
+}
+
+function quantile(sorted, p) { const i = (sorted.length - 1) * p, lo = Math.floor(i), hi = Math.ceil(i); return sorted[lo] + (sorted[hi] - sorted[lo]) * (i - lo); }
+function distributionHTML(rows, sc) {
+  const prices = rows.map(r => r.unit_price).sort((a, b) => a - b);
+  const q1 = quantile(prices, .25), q3 = quantile(prices, .75), med = quantile(prices, .5), iqr = q3 - q1;
+  const wl = Math.min(...prices.filter(p => p >= q1 - 1.5 * iqr)), wh = Math.max(...prices.filter(p => p <= q3 + 1.5 * iqr));
+  let lo = Math.min(prices[0], sc), hi = Math.max(prices[prices.length - 1], sc);
+  const pad = (hi - lo) * 0.08 || hi * 0.05; lo -= pad; hi += pad;
+  const t = ticks(lo, hi, 5), R = rng(7);
+  const flagged = rows.filter(r => r.status === ST.OVER || r.status === ST.BELOW || r.unit_price > q3 + 1.5 * iqr || r.unit_price < q1 - 1.5 * iqr);
+  const dots = rows.map(r => `<div class="dot" style="left:${pos(r.unit_price, lo, hi)}%;top:${77 + (R.u() - 0.5) * 26}px;background:${cssv(r.status.color)}" title="${esc(r.supplier_name)}: ${money(r.unit_price)} (${pct(r.pct)})"></div>`).join("");
+  const notes = flagged.map((r, i) => `<div class="note" style="left:${Math.min(83, Math.max(17, pos(r.unit_price, lo, hi)))}%;${i % 2 ? "top:112px" : "top:4px"}">${esc(r.supplier_name)}<br><span class="muted">${pct(r.pct)}</span></div>`).join("");
+  return `<div class="dist" role="img" aria-label="Разброс цен КП">
+      ${t.map(x => `<div class="gridl" style="left:${pos(x, lo, hi)}%"></div>`).join("")}
+      <div class="whisk" style="left:${pos(wl, lo, hi)}%;width:${pos(wh, lo, hi) - pos(wl, lo, hi)}%"></div>
+      <div class="cap" style="left:${pos(wl, lo, hi)}%"></div><div class="cap" style="left:${pos(wh, lo, hi)}%"></div>
+      <div class="box" style="left:${pos(q1, lo, hi)}%;width:${Math.max(0.4, pos(q3, lo, hi) - pos(q1, lo, hi))}%"></div>
+      <div class="med" style="left:${pos(med, lo, hi)}%"></div>
+      <div class="vline" style="left:${pos(sc, lo, hi)}%"></div>
+      ${dots}${notes}
+    </div>
+    <div class="axis" style="margin:0 4px">${t.map(x => `<span style="left:${pos(x, lo, hi)}%">${fmtShort(x)}</span>`).join("")}</div>
+    <div class="legend"><span><i class="line"></i>Should-Cost</span><span><i style="background:var(--accent-soft);border:1.5px solid var(--ink-2)"></i>Межквартильный размах (IQR), усы 1,5×IQR</span>
+    ${ST_ORDER.filter(s => rows.some(r => r.status === s)).map(s => `<span><i style="background:${cssv(s.color)};border-radius:50%"></i>${s.icon} ${esc(s.label)}</span>`).join("")}</div>
+    <p class="muted" style="margin:0;font-size:12.5px">n = ${rows.length}; медиана ${money(med)}; IQR ${money(iqr)}. Подписаны выбросы и КП вне коридора.</p>`;
+}
+
+function tornadoHTML(sens, delta) {
+  const top = sens.slice(0, 8), m = Math.max(1, ...top.map(r => Math.max(Math.abs(r.dlo), Math.abs(r.dhi)))) * 1.1;
+  const ax = axisRow(-m, m, 4, v => (v < 0 ? "−" : v > 0 ? "+" : "") + fmtShort(Math.abs(v)));
+  const bar = (d, c) => d >= 0 ? `<div class="bar" style="left:50%;width:${d / m * 50}%;background:${cssv(c)}"></div>` : `<div class="bar" style="left:${50 + d / m * 50}%;width:${-d / m * 50}%;background:${cssv(c)}"></div>`;
+  const body = top.map(r => `<div class="crow"><div class="lab">${esc(r.label)}</div>
+      <div class="track">${ax.grid}${bar(r.dlo, "--b-raw")}${bar(r.dhi, "--b-conv")}<div class="vline" style="left:50%;width:1px"></div></div>
+      <div class="val">±${dec(r.swingPct / 2, 1)}%</div></div>`).join("");
+  return `<div class="chart" role="img" aria-label="Чувствительность Should-Cost">${body}${ax.axis}</div>
+    <div class="legend"><span><i style="background:var(--b-raw)"></i>Драйвер −${dec(delta * 100, 0)}%</span><span><i style="background:var(--b-conv)"></i>Драйвер +${dec(delta * 100, 0)}%</span><span>Справа — среднее влияние на цену</span></div>`;
+}
+
+/* ---------- вкладки ---------- */
+function renderKpis(r) {
+  const el = document.getElementById("kpis");
+  if (!r) { el.innerHTML = ""; return; }
+  const c = CATS[state.cat];
+  el.innerHTML = `
+    <div class="kpi lead"><div class="l">Should-Cost за ${esc(c.unit)}, без НДС</div><div class="v">${money(r.unit)}</div><div class="d">с НДС ${money(r.gross)}</div></div>
+    <div class="kpi"><div class="l">Партия ${fmtG(r.q)} ${esc(c.unit)}, без НДС</div><div class="v">${fmtShort(r.total)} ₸</div><div class="d">с НДС ${fmtShort(r.totalGross)} ₸</div></div>
+    <div class="kpi"><div class="l">Base Cost за ${esc(c.unit)}</div><div class="v">${money(r.base)}</div><div class="d">до скидки и маржи</div></div>
+    <div class="kpi"><div class="l">Скидка за объём</div><div class="v">${dec(r.discount * 100, 1)}%</div><div class="d">потолок ${dec(r.values.max_discount * 100, 0)}%</div></div>`;
+}
+function renderProxy(r) {
+  const el = document.getElementById("proxy");
+  if (!r) { el.innerHTML = ""; return; }
+  const warn = r.warnings.map(w => `<div class="alert info">${esc(w)}</div>`).join("");
+  if (!r.assumptions.length) { el.innerHTML = `<div class="alert ok">Все драйверы заданы вручную — допущения не использованы.</div>${warn}`; return; }
+  const high = r.assumptions.filter(a => a.impact === "high");
+  const list = r.assumptions.map(a => `<li><b>${esc(a.label)}</b>: ${a.unit === "доля" ? fmtG(a.value * 100) + "%" : fmtG(a.value) + " " + esc(a.unit)} <span class="muted">— ${IMPACT[a.impact]} влияние; источник: ${esc(a.source)}</span></li>`).join("");
+  el.innerHTML = `<div class="alert ${high.length ? "warn" : "info"}"><b>Использованы допущения (proxy): ${r.assumptions.length}.</b>
+    ${high.length ? ` С высоким влиянием: ${high.map(a => esc(a.label)).join(", ")}.` : ""}
+    <details><summary>Список допущений</summary><ul>${list}</ul></details></div>${warn}`;
+}
+
+function renderShouldCost(r) {
+  const el = document.getElementById("tab-should-cost");
+  if (!r) { el.innerHTML = `<div class="alert info">Исправьте входные данные слева — без них расчёт не выполняется.</div>`; return; }
+  const c = CATS[state.cat];
+  const bd = r.items.map(it => `<tr><td><i style="display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:8px;background:${cssv(BUCKET_VAR[it.bucket])}"></i>${esc(it.name)}</td><td class="muted">${esc(it.bucket)}</td><td class="n">${fmtInt(it.value)}</td><td class="n">${r.base ? dec(it.value / r.base * 100, 1) : "0"}%</td></tr>`).join("");
+  const d = c.discount;
+  let disc;
+  if (d.model === "tiered") {
+    const tiers = [...d.tiers].sort((a, b) => a[0] - b[0]);
+    const cur = tiers.filter(t => r.q >= t[0]).pop();
+    disc = `<table><thead><tr><th>Объём от, ${esc(c.unit)}</th><th class="n">Скидка</th><th class="n">С учётом потолка</th></tr></thead><tbody>${tiers.map(t => `<tr${t === cur ? ' class="cur"' : ""}><td>${fmtG(t[0])}${t === cur ? ' <span class="muted">← текущий Q</span>' : ""}</td><td class="n">${dec(t[1] * 100, 0)}%</td><td class="n">${dec(Math.min(t[1], r.values.max_discount) * 100, 0)}%</td></tr>`).join("")}</tbody></table>`;
+  } else {
+    const pts = [1, d.q0, 10, 25, 50, 100, 250, 500, 1000].filter((x, i, a) => a.indexOf(x) === i).sort((a, b) => a - b);
+    disc = `<p class="muted" style="margin:0">Логарифмическая модель: Discount(Q) = min(потолок, ${dec(d.k, 2)} · ln(Q / ${d.q0})), при Q ≤ ${d.q0} скидки нет.</p>
+      <table><thead><tr><th>Q, ${esc(c.unit)}</th>${pts.map(p => `<th class="n">${p}</th>`).join("")}</tr></thead><tbody><tr><td>Скидка</td>${pts.map(p => `<td class="n">${dec(volumeDiscount(p, d, r.values.max_discount) * 100, 1)}%</td>`).join("")}</tr></tbody></table>`;
+  }
+  el.innerHTML = `
+    <div class="card">
+      <div class="card-head"><h2>Декомпозиция Should-Cost</h2>
+        <div class="toggles">
+          <label><input type="checkbox" id="t-vat" ${state.vatInWf ? "checked" : ""}> НДС в каскаде</label>
+          <label><input type="checkbox" id="t-total" ${state.wfTotal ? "checked" : ""}> На всю партию</label>
+        </div></div>
+      <p class="muted" style="margin:0">Статьи затрат складываются в Base Cost, затем скидка за объём и маржа поставщика. Сумма в тенге за ${state.wfTotal ? "партию" : c.unit_long}.</p>
+      ${waterfallHTML(r)}
+    </div>
+    <div class="card"><h2>Разложение Base Cost</h2>
+      <div class="tw"><table><thead><tr><th>Статья</th><th>Корзина</th><th class="n">₸ за ${esc(c.unit)}</th><th class="n">Доля</th></tr></thead>
+      <tbody>${bd}<tr><td><b>Base Cost</b></td><td></td><td class="n"><b>${fmtInt(r.base)}</b></td><td class="n">100%</td></tr>
+      <tr><td>− скидка за объём</td><td></td><td class="n">−${fmtInt(r.discAmt)}</td><td></td></tr>
+      <tr><td>+ маржа ${dec(r.margin * 100, 1)}%</td><td></td><td class="n">${fmtInt(r.marginAmt)}</td><td></td></tr>
+      <tr><td><b>Should-Cost без НДС</b></td><td></td><td class="n"><b>${fmtInt(r.unit)}</b></td><td></td></tr>
+      <tr><td>НДС ${dec(r.vatRate * 100, 0)}% (справочно)</td><td></td><td class="n">${fmtInt(r.vat)}</td><td></td></tr></tbody></table></div>
+    </div>
+    <div class="card"><h2>Скидка за объём</h2><div class="tw">${disc}</div></div>`;
+  el.querySelector("#t-vat").onchange = e => { state.vatInWf = e.target.checked; renderShouldCost(result); };
+  el.querySelector("#t-total").onchange = e => { state.wfTotal = e.target.checked; renderShouldCost(result); };
+}
+
+function demoQuotes(dirty) {
+  const rows = generateQuotes(state.cat, result.unit, result.q, 7, state.seed);
+  state.quotes[state.cat] = { label: dirty ? "Демо-КП с ошибками в данных" : "Демо-КП", table: toTable(dirty ? addDirty(rows) : rows) };
+}
+function loadXlsx() {
+  if (window.XLSX) return Promise.resolve(window.XLSX);
+  return new Promise((ok, fail) => {
+    const s = document.createElement("script");
+    s.src = "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js";
+    s.onload = () => ok(window.XLSX); s.onerror = () => fail(new Error("Не удалось загрузить модуль чтения Excel. Сохраните файл как CSV."));
+    document.head.appendChild(s);
+  });
+}
+async function readFile(file) {
+  if (/\.xlsx?$/i.test(file.name)) {
+    const X = await loadXlsx(), wb = X.read(await file.arrayBuffer(), { type: "array" });
+    const aoa = X.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: "", raw: true });
+    if (!aoa.length) return { headers: [], rows: [] };
+    const head = aoa[0].map(String);
+    return { headers: head, rows: aoa.slice(1).map(r => Object.fromEntries(head.map((h, i) => [h, r[i] ?? ""]))) };
+  }
+  const text = await file.text();
+  if (!text.trim()) return { headers: [], rows: [] };
+  return parseCSV(text);
+}
+
+function renderQuotes(r) {
+  const el = document.getElementById("tab-quotes");
+  if (!r) { el.innerHTML = `<div class="alert info">Сначала исправьте входные данные — без Should-Cost сравнивать КП не с чем.</div>`; return; }
+  const c = CATS[state.cat], cfg = state.cfg;
+  if (!state.quotes[state.cat]) demoQuotes(false);
+  const src = state.quotes[state.cat];
+  let out = "", loaded = null, rows = null, sv = null, err = null;
+  try {
+    if (src.error) throw new Error(src.error);
+    if (!(cfg.lower <= 0 && 0 <= cfg.upper && cfg.upper <= cfg.review)) throw new Error("Коридор должен удовлетворять: нижняя граница ≤ 0 ≤ верхняя ≤ порог Overpriced.");
+    loaded = cleanQuotes(src.table);
+    const inputs = collectInputs(), memo = new Map();
+    const scFn = state.reprice ? q => { if (!memo.has(q)) memo.set(q, calculate(state.cat, q, inputs).unit); return memo.get(q); } : () => r.unit;
+    rows = analyze(loaded.quotes, scFn, cfg);
+    sv = savings(rows, r.q, r.unit);
+  } catch (e) { err = e.message; }
+
+  out += `<div class="card">
+    <div class="card-head"><h2>Коммерческие предложения</h2><span class="muted">Источник: <b>${esc(src.label)}</b></span></div>
+    <div class="qctl">
+      <button class="btn primary" type="button" id="q-demo">Загрузить демо-КП</button>
+      <button class="btn" type="button" id="q-dirty">Демо с ошибками в данных</button>
+      <label class="btn file" for="q-file">Загрузить CSV / Excel<input type="file" id="q-file" accept=".csv,.xlsx,.xls,text/csv"></label>
+      <span class="seed"><label for="q-seed">seed</label><input id="q-seed" inputmode="numeric" value="${state.seed}"></span>
+    </div>
+    <p class="muted" style="margin:0;font-size:12.5px">Колонки: <code>supplier_name</code>, <code>unit_price</code>, <code>quantity</code>, <code>delivery_days</code>; опционально <code>incoterms</code>, <code>payment_terms_days</code>. Цена — ₸ за ${esc(c.unit)} без НДС. Разделитель «,» или «;», числа вида «1 234,50» поддерживаются.</p>
+    <details><summary class="muted" style="cursor:pointer">Настройки оценки: коридор, z-score, стоимость денег</summary>
+      <div class="cfg">
+        ${[["lower", "Нижняя граница Fair, %", cfg.lower], ["upper", "Верхняя граница Fair, %", cfg.upper], ["review", "Порог Overpriced, %", cfg.review], ["z", "Порог |z|", cfg.z], ["coc", "Стоимость капитала, % год.", cfg.coc * 100]]
+          .map(([k, l, v]) => `<div class="field"><label for="c-${k}"><span>${l}</span></label><input id="c-${k}" data-c="${k}" inputmode="decimal" value="${fmtG(v)}"></div>`).join("")}
+      </div>
+      <label style="display:flex;gap:6px;align-items:center;margin-top:10px;font-size:13px"><input type="checkbox" id="c-reprice" ${state.reprice ? "checked" : ""}> Пересчитывать Should-Cost под количество в каждом КП (скидка зависит от объёма)</label>
+    </details>
+  </div>`;
+
+  if (err) out += `<div class="alert err">Не удалось проанализировать КП: ${esc(err)}</div>`;
+  else {
+    out += loaded.warnings.map(w => `<div class="alert warn">${esc(w)}</div>`).join("");
+    const below = rows.some(x => x.status === ST.BELOW);
+    out += `<div class="kpis">
+      <div class="kpi lead"><div class="l">Лучшее КП: ${esc(sv.best.supplier_name)}</div><div class="v">${money(sv.best.unit_price)}</div><div class="d">${pct(sv.best.pct)} к Should-Cost</div></div>
+      <div class="kpi"><div class="l">Экономия vs самое дорогое КП</div><div class="v">${fmtShort(sv.vsMax)} ₸</div><div class="d">на Q = ${fmtG(r.q)} ${esc(c.unit)}</div></div>
+      <div class="kpi"><div class="l">Экономия vs среднее КП</div><div class="v">${fmtShort(sv.vsAvg)} ₸</div><div class="d">на Q = ${fmtG(r.q)} ${esc(c.unit)}</div></div>
+      <div class="kpi"><div class="l">Потенциал переговоров до Should-Cost</div><div class="v">${fmtShort(sv.potential)} ₸</div><div class="d">${sv.potential ? "−" + dec(sv.potentialPct, 1) + "% к лучшему КП" : "лучшее КП уже ≤ Should-Cost"}</div></div>
+    </div>
+    <p class="muted" style="margin:0;font-size:12.5px">Лучшее КП выбирается среди статусов Fair и Review по эффективной цене с учётом отсрочки платежа. КП ниже коридора не считается лучшим, пока не проверено.</p>
+    ${below ? `<div class="alert warn">Есть КП ниже коридора: проверьте спецификацию, условия поставки и риск демпинга до того, как выбирать их.</div>` : ""}
+    <div class="card"><div class="card-head"><h2>КП поставщиков против Should-Cost</h2><span class="muted">по возрастанию цены</span></div>${comparisonHTML(rows, r.unit, cfg, c.unit)}</div>
+    <div class="card"><div class="card-head"><h2>Ранжирование</h2><button class="btn" type="button" id="q-copy">Скопировать таблицу (CSV)</button></div>
+      <div class="tw"><table><thead><tr><th class="n">Ранг</th><th>Поставщик</th><th class="n">Цена</th><th class="n">Should-Cost</th><th class="n">Δ, ₸</th><th class="n">Δ, %</th><th class="n">z-score</th><th>Статус</th><th class="n">Кол-во</th><th class="n">Сумма КП</th><th class="n">Срок, дн.</th><th>Incoterms</th><th class="n">Отсрочка, дн.</th><th class="n">Эфф. цена</th></tr></thead>
+      <tbody>${rows.map(x => `<tr><td class="n">${x.rank}</td><td>${esc(x.supplier_name)}</td><td class="n">${fmtInt(x.unit_price)}</td><td class="n">${fmtInt(x.sc)}</td><td class="n">${x.abs < 0 ? "−" + fmtInt(-x.abs) : fmtInt(x.abs)}</td><td class="n">${pct(x.pct)}</td><td class="n">${isFinite(x.z) ? (x.z < 0 ? "−" : "+") + dec(Math.abs(x.z), 2) : "—"}</td><td>${chip(x.status)}</td><td class="n">${fmtG(x.quantity)}</td><td class="n">${fmtShort(x.total)}</td><td class="n">${fmtG(x.delivery_days)}</td><td>${esc(x.incoterms)}</td><td class="n">${fmtG(x.payment_terms_days)}</td><td class="n">${fmtInt(x.eff)}</td></tr>`).join("")}</tbody></table></div>
+      <p class="muted" style="margin:0;font-size:12.5px">z-score считается при 3 и более КП с ненулевым разбросом; при меньшем числе показан прочерк. <span id="copy-msg"></span></p>
+    </div>
+    <div class="card"><h2>Разброс цен и выбросы</h2>${distributionHTML(rows, r.unit)}</div>
+    ${loaded.rejected.length ? `<div class="card"><h2>Исключённые строки (${loaded.rejected.length})</h2><div class="tw"><table><thead><tr><th class="n">Строка</th><th>Поставщик</th><th class="n">Цена</th><th class="n">Кол-во</th><th>Причина</th></tr></thead><tbody>${loaded.rejected.map(x => `<tr><td class="n">${x.source_row}</td><td>${esc(x.supplier_name || "—")}</td><td class="n">${esc(x.raw.unit_price)}</td><td class="n">${esc(x.raw.quantity)}</td><td>${esc(x.reason)}</td></tr>`).join("")}</tbody></table></div></div>` : ""}`;
+  }
+  el.innerHTML = out;
+
+  el.querySelector("#q-demo").onclick = () => { demoQuotes(false); renderQuotes(result); };
+  el.querySelector("#q-dirty").onclick = () => { demoQuotes(true); renderQuotes(result); };
+  el.querySelector("#q-seed").onchange = e => { const s = parseInt(e.target.value, 10); if (s >= 0) state.seed = s; e.target.value = state.seed; };
+  el.querySelector("#q-file").onchange = async e => {
+    const f = e.target.files[0]; if (!f) return;
+    try { state.quotes[state.cat] = { label: f.name, table: await readFile(f) }; }
+    catch (ex) { state.quotes[state.cat] = { label: f.name, table: null, error: ex.message }; }
+    renderQuotes(result);
+  };
+  el.querySelectorAll("[data-c]").forEach(inp => inp.onchange = () => {
+    const k = inp.dataset.c, v = parseNum(inp.value);
+    if (isFinite(v)) state.cfg[k] = k === "coc" ? v / 100 : v;
+    renderQuotes(result);
+  });
+  el.querySelector("#c-reprice").onchange = e => { state.reprice = e.target.checked; renderQuotes(result); };
+  const cp = el.querySelector("#q-copy");
+  if (cp) cp.onclick = () => {
+    const head = "rank;supplier_name;unit_price;should_cost_unit;abs_diff;pct_diff;z_score;status;quantity;total_price;delivery_days;incoterms;payment_terms_days;effective_unit_price";
+    const csv = [head].concat(rows.map(x => [x.rank, x.supplier_name, x.unit_price, x.sc.toFixed(2), x.abs.toFixed(2), x.pct.toFixed(2), isFinite(x.z) ? x.z.toFixed(3) : "", x.status.label, x.quantity, x.total, x.delivery_days, x.incoterms, x.payment_terms_days, x.eff.toFixed(2)].join(";"))).join("\n");
+    const msg = el.querySelector("#copy-msg");
+    navigator.clipboard.writeText(csv).then(() => { msg.textContent = "Таблица скопирована — вставьте в Excel."; })
+      .catch(() => { msg.textContent = "Браузер не дал доступ к буферу обмена."; });
+  };
+}
+
+function renderSensitivity(r) {
+  const el = document.getElementById("tab-sensitivity");
+  if (!r) { el.innerHTML = `<div class="alert info">Исправьте входные данные слева.</div>`; return; }
+  const sens = sensitivity(state.cat, r.q, r.values, state.delta);
+  el.innerHTML = `<div class="card">
+      <div class="card-head"><h2>Какие данные уточнить перед переговорами</h2>
+        <label class="seed" for="s-delta">Шаг <select id="s-delta">${[0.05, 0.1, 0.2, 0.3].map(d => `<option value="${d}"${d === state.delta ? " selected" : ""}>±${d * 100}%</option>`).join("")}</select></label></div>
+      <p class="muted" style="margin:0">Каждый драйвер по очереди меняется на ±${dec(state.delta * 100, 0)}% при прочих равных. Чем длиннее полоса, тем сильнее ошибка в этом параметре сдвигает Should-Cost.</p>
+      ${tornadoHTML(sens, state.delta)}
+    </div>
+    <div class="card"><div class="tw"><table><thead><tr><th>Драйвер</th><th class="n">Значение</th><th class="n">Should-Cost при −${dec(state.delta * 100, 0)}%</th><th class="n">при +${dec(state.delta * 100, 0)}%</th><th class="n">Размах</th></tr></thead>
+    <tbody>${sens.map(s => `<tr><td>${esc(s.label)}</td><td class="n">${s.unitLabel === "доля" ? fmtG(s.value * 100) + "%" : fmtG(s.value)}</td><td class="n">${fmtInt(s.lo)}</td><td class="n">${fmtInt(s.hi)}</td><td class="n">${dec(s.swingPct, 2)}%</td></tr>`).join("")}</tbody></table></div></div>`;
+  el.querySelector("#s-delta").onchange = e => { state.delta = parseFloat(e.target.value); renderSensitivity(result); };
+}
+
+function renderMethodology() {
+  const c = CATS[state.cat], sp = specs(state.cat);
+  const model = {
+    metal: `Металл по рынку      = base_price_usd × fx_rate                         [Raw]
+Надбавка за марку     = Металл × grade_premium_pct                      [Conversion]
+Переработка           = processing_cost_per_t                           [Conversion]
+Накладные             = overhead_rate × (Металл + надбавка + переработка)[Conversion]
+Доставка              = distance_km × tariff_per_tkm                     [Logistics]
+Фикс. на партию       = fixed_order_cost / Q                             [Logistics]
+Пошлина               = duty_rate × (товар + доставка), база CIF         [Duties]`,
+    logistics: `ТС на отправку        = max(1, ⌈вес / грузоподъёмность⌉, ⌈объём / вместимость⌉)
+Линейная ставка       = ТС × rate_per_km × distance_km                   [Raw]
+Топливная надбавка    = линейная × fuel_surcharge_pct                    [Conversion]
+Накладные             = overhead_rate × (линейная + топливо)             [Conversion]
+Сборы на маршруте     = ТС × route_fees_per_truck                        [Logistics]
+Пошлина               = duty_rate × линейная                             [Duties]`,
+    it_hardware: `Железо (net)          = list_price_usd × (1 − partner_discount) × fx_rate [Raw]
+Гарантия / сервис     = Железо × warranty_pct                            [Conversion]
+Накладные             = overhead_rate × (Железо + гарантия)              [Conversion]
+Доставка              = freight_usd_per_unit × fx_rate                   [Logistics]
+Страховка             = insurance_pct × Железо                           [Logistics]
+Пошлина               = duty_rate × (Железо + доставка + страховка), CIF [Duties]`,
+  }[state.cat];
+  document.getElementById("tab-methodology").innerHTML = `
+    <div class="card prose"><h2>Модель Should-Cost</h2>
+      <div class="formula">Base Cost        = Raw/Component + Conversion/Processing + Logistics &amp; Duties
+Volume Factor    = 1 − Discount(Q),   0 ≤ Discount(Q) ≤ max_discount (15%)
+Should-Cost(ед.) = Base Cost × Volume Factor × (1 + Target Margin)
+Should-Cost(парт)= Should-Cost(ед.) × Q;   с НДС = × (1 + VAT)</div>
+      <p>Маржа начисляется на базу после скидки (cost-plus). Потолок скидки не даёт цене уйти в ноль при огромном объёме. Сравнение с КП идёт без НДС.</p>
+      <h3>${esc(c.name)}: статьи затрат</h3>
+      <div class="formula">${model}</div>
+    </div>
+    <div class="card"><h2>Правила оценки КП</h2>
+      <div class="formula">pct_diff = (цена − Should-Cost) / Should-Cost × 100
+z        = (цена − средняя цена КП) / СКО цен      (n ≥ 3, σ &gt; 0)
+Эфф. цена = цена / (1 + стоимость капитала × отсрочка / 365)</div>
+      <div class="tw"><table><thead><tr><th>Статус</th><th>Условие (проверка сверху вниз)</th><th>Что делать</th></tr></thead><tbody>
+        <tr><td>${chip(ST.OVER)}</td><td>pct_diff &gt; +20% или z &gt; 2</td><td>Исключить или жёстко торговаться</td></tr>
+        <tr><td>${chip(ST.BELOW)}</td><td>pct_diff &lt; −5% или z &lt; −2</td><td>Проверить спецификацию и риск демпинга</td></tr>
+        <tr><td>${chip(ST.REVIEW)}</td><td>+8% &lt; pct_diff ≤ +20%</td><td>Переговоры о снижении</td></tr>
+        <tr><td>${chip(ST.FAIR)}</td><td>−5% ≤ pct_diff ≤ +8%</td><td>Можно принимать</td></tr></tbody></table></div>
+    </div>
+    <div class="card"><h2>Входные данные и источники — ${esc(c.name)}</h2>
+      <div class="tw"><table><thead><tr><th>Драйвер</th><th>Ключ</th><th>Ед.</th><th class="n">Default (proxy)</th><th>Влияние</th><th>Ожидаемый источник</th></tr></thead>
+      <tbody>${Object.entries(sp).map(([k, s]) => `<tr><td>${esc(s.label)}</td><td><code>${k}</code></td><td>${s.unit === "доля" ? "%" : esc(s.unit)}</td><td class="n">${s.unit === "доля" ? fmtG(s.default * 100) : fmtG(s.default)}</td><td><span class="imp ${s.impact}"></span> ${IMPACT[s.impact]}</td><td>${esc(s.source)}</td></tr>`).join("")}</tbody></table></div>
+    </div>
+    <div class="card prose"><h2>Допущения и ограничения</h2><ul>
+      <li>Все КП — на одинаковую спецификацию, в тенге без НДС.</li>
+      <li>Скидка за объём применяется ко всей Base Cost, включая логистику и пошлины (буквально по формуле).</li>
+      <li>Пошлина считается от CIF-стоимости; внутри ЕАЭС по умолчанию 0%.</li>
+      <li>Пустая отсрочка платежа = предоплата (0 дней); стоимость капитала 16% годовых.</li>
+      <li>z-score — вспомогательный сигнал: при n предложениях |z| не превышает (n−1)/√n, порог 2 достижим только при 6+ КП.</li>
+      <li>Значения по умолчанию — демо-ориентиры. В рабочем режиме их заменяют курс Нацбанка РК, биржевые индексы, тарифы КТЖ и перевозчиков, прайсы вендоров, история цен из ERP.</li>
+    </ul></div>
+    <div class="card prose"><h2>Проверенные граничные случаи</h2><ul>
+      <li>Объём 0 или отрицательный — расчёт блокируется с понятным сообщением.</li>
+      <li>Отрицательные цена, пошлина, маржа, расстояние — ошибка с названием поля; нечисловой ввод — ошибка.</li>
+      <li>Пустое поле — подставляется proxy и показывается флаг с уровнем влияния.</li>
+      <li>Огромный объём (10⁹) — скидка упирается в потолок 15%, цена остаётся положительной.</li>
+      <li>Пустые и битые строки в файле КП — исключаются с причиной и номером строки, отчёт строится по остальным.</li>
+      <li>Один поставщик или одинаковые цены — z-score не считается, деления на ноль нет.</li>
+      <li>Нет колонки — ошибка со списком недостающих колонок; нет опциональных — подставляются значения по умолчанию.</li>
+      <li>Числа «1 234,50» и разделитель «;» из русского Excel распознаются.</li>
+    </ul></div>`;
+}
+
+/* ---------- оркестрация ---------- */
+function compute() {
+  const inp = state.inputs[state.cat];
+  const res = calculate(state.cat, inp.quantity, collectInputs());
+  const errBox = document.getElementById("errors");
+  if (res.errors.length) {
+    result = null;
+    errBox.innerHTML = `<div class="alert err"><b>Расчёт заблокирован — исправьте входные данные:</b><ul>${res.errors.map(e => `<li>${esc(e.msg)}</li>`).join("")}</ul></div>`;
+  } else { result = res; errBox.innerHTML = ""; }
+  return Object.fromEntries(res.errors.map(e => [e.key, e.msg]));
+}
+function renderResults() {
+  renderKpis(result); renderProxy(result);
+  renderShouldCost(result); renderQuotes(result); renderSensitivity(result); renderMethodology();
+}
+function renderAll() {
+  document.getElementById("cats").innerHTML = Object.entries(CATS).map(([k, c]) => `<button type="button" data-cat="${k}" aria-pressed="${k === state.cat}">${esc(c.name)}</button>`).join("");
+  const errs = compute();
+  renderForm(errs); renderResults();
+}
+function setTab(t) {
+  if (!document.getElementById("tab-" + t)) t = "should-cost";
+  state.tab = t;
+  document.querySelectorAll("#tabs button").forEach(b => b.setAttribute("aria-selected", String(b.dataset.tab === t)));
+  document.querySelectorAll("[role=tabpanel]").forEach(p => { p.hidden = p.id !== "tab-" + t; });
+}
+
+document.getElementById("cats").addEventListener("click", e => {
+  const b = e.target.closest("[data-cat]"); if (!b) return;
+  state.cat = b.dataset.cat; renderAll();
+});
+const form = document.getElementById("form");
+form.addEventListener("input", e => {
+  const k = e.target.dataset.k; if (!k) return;
+  state.inputs[state.cat][k] = e.target.value;
+  const errs = compute();
+  form.querySelectorAll(".field").forEach(f => {
+    const inp = f.querySelector("input[data-k]"); if (!inp) return;
+    const msg = errs[inp.dataset.k], had = f.classList.contains("bad");
+    if (!!msg !== had || (msg && f.querySelector(".msg")?.textContent !== msg)) {
+      f.classList.toggle("bad", !!msg);
+      const old = f.querySelector(".msg, .src");
+      const s = inp.dataset.k === "quantity" ? null : specs(state.cat)[inp.dataset.k];
+      old.outerHTML = msg ? `<div class="msg">${esc(msg)}</div>` : (s ? `<div class="src"><span class="imp ${s.impact}"></span><span>${esc(s.source)}</span></div>` : `<div class="src">Обязательное поле. Q ≤ 0 блокирует расчёт.</div>`);
+    }
+  });
+  renderResults();
+});
+form.addEventListener("click", e => {
+  const sp = specs(state.cat), inp = state.inputs[state.cat];
+  if (e.target.id === "fill") { for (const [k, s] of Object.entries(sp)) inp[k] = fmtG(s.unit === "доля" ? s.default * 100 : s.default); renderAll(); }
+  if (e.target.id === "clear") { for (const k of Object.keys(sp)) inp[k] = ""; renderAll(); }
+});
+document.getElementById("tabs").addEventListener("click", e => {
+  const b = e.target.closest("[data-tab]"); if (!b) return;
+  setTab(b.dataset.tab);
+  try { history.replaceState(null, "", "#" + b.dataset.tab); } catch (_) { location.hash = b.dataset.tab; }
+});
+window.addEventListener("hashchange", () => setTab(location.hash.slice(1)));
+
+renderAll();
+setTab(location.hash.slice(1) || "should-cost");
+</script>
+
+</body>
+</html>

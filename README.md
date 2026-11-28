@@ -5,7 +5,14 @@
 
 Категории MVP: **Металлопрокат** · **Авто/ЖД логистика** · **IT-оборудование**.
 
-## Быстрый старт
+## Веб-версия без установки
+
+`frontend/index.html` — та же логика расчёта, перенесённая на JavaScript, в одном файле.
+Откройте его двойным кликом в браузере или включите GitHub Pages
+(Settings → Pages → Branch `main`, папка `/ (root)`) и откройте `…/frontend/`.
+После правки `data/category_params.json` или шаблона пересоберите: `python frontend/build.py`.
+
+## Быстрый старт (Streamlit)
 
 ```bash
 pip install -r requirements.txt
@@ -28,6 +35,7 @@ pytest
 
 ```
 app.py                      Streamlit UI (только ввод/вывод)
+frontend/                   Веб-версия без сервера: page.template.html → build.py → index.html
 src/pricing_engine.py       Формулы Should-Cost, валидация, proxy, чувствительность
 src/quote_analyzer.py       Загрузка и очистка КП, отклонения, z-score, статусы, экономия
 src/data_generator.py       Синтетические КП (фиксированный seed); `python -m src.data_generator`
