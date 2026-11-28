@@ -11,6 +11,7 @@ import matplotlib.pyplot as plt
 import pandas as pd
 import streamlit as st
 
+from src import ai_assistant as ai
 from src import charts
 from src.data_generator import add_dirty_rows, generate_quotes
 from src.pricing_engine import (
@@ -117,8 +118,10 @@ try:
 except ValidationError as exc:
     st.error("**Расчёт заблокирован — исправьте входные данные:**\n\n" + "\n".join(f"- {e}" for e in exc.errors))
 
-tab_sc, tab_quotes, tab_sens, tab_method = st.tabs(
-    ["📊 Should-Cost", "📥 Анализ КП", "🎯 Чувствительность", "📘 Методология и требования"]
+ai_quotes: tuple | None = None  # (analysis, summary) для ИИ-помощника
+
+tab_sc, tab_quotes, tab_sens, tab_ai, tab_method = st.tabs(
+    ["📊 Should-Cost", "📥 Анализ КП", "🎯 Чувствительность", "🤖 ИИ-помощник", "📘 Методология и требования"]
 )
 
 # --------------------------------------------------------------------------------------
@@ -241,6 +244,7 @@ with tab_quotes:
                     if reprice else result.should_cost_unit
                 analysis = analyze_quotes(loaded.quotes, sc_fn, cfg)
                 summary = savings_summary(analysis, result.quantity, result.should_cost_unit)
+                ai_quotes = (analysis, summary)
 
                 m = st.columns(4)
                 m[0].metric(f"Лучшее КП: {summary['best_supplier']}", money(summary["best_unit_price"]),
@@ -297,6 +301,65 @@ with tab_sens:
             "sc_high": f"Should-Cost при +{delta:.0%}", "swing_pct": "Размах, %"}).pipe(fmt_table, {
             "Значение": lambda v: f"{v:g}", f"Should-Cost при −{delta:.0%}": num, f"Should-Cost при +{delta:.0%}": num,
             "Размах, %": lambda v: f"{v:.2f}"}), hide_index=True, width="stretch")
+
+# --------------------------------------------------------------------------------------
+with tab_ai:
+    st.subheader("ИИ-помощник закупщика")
+    if result is None:
+        st.warning("Нет результата: см. ошибки валидации выше.")
+    else:
+        st.caption("Модель видит текущий расчёт, допущения и КП с вкладки «Анализ КП» и отвечает только по ним. "
+                   "Запросы идут через OpenRouter; расход — с баланса вашего ключа.")
+        api_key = ai.get_api_key(st.secrets)
+        if not api_key:
+            with st.container(border=True):
+                st.markdown("**Нужен ключ OpenRouter.** Безопасный способ — секрет `OPENROUTER_API_KEY` в "
+                            "`.streamlit/secrets.toml` (локально) или в *Settings → Secrets* на Streamlit Cloud. "
+                            "Никогда не коммитьте ключ в репозиторий.")
+                api_key = st.text_input("…или вставьте ключ только на эту сессию", type="password",
+                                        key="ai_key_input", placeholder="sk-or-v1-…") or None
+        model = st.selectbox("Модель", list(ai.MODELS), format_func=ai.MODELS.get, key="ai_model")
+
+        history: list[dict] = st.session_state.setdefault("ai_chat", [])
+        suppliers = list(ai_quotes[0]["supplier_name"]) if ai_quotes else []
+        b1, b2, b3, b4 = st.columns([1, 1, 1, 1])
+        pending = None
+        if b1.button(ai.ACTIONS["explain"][0], width="stretch", disabled=not api_key, key="ai_explain"):
+            pending = (ai.ACTIONS["explain"][0], ai.action_prompt("explain"))
+        if b2.button(ai.ACTIONS["negotiate"][0], width="stretch", disabled=not (api_key and suppliers),
+                     key="ai_negotiate", help=None if suppliers else "Сначала загрузите КП на вкладке «Анализ КП»"):
+            pending = (ai.ACTIONS["negotiate"][0], ai.action_prompt("negotiate"))
+        supplier = b4.selectbox("Поставщик для письма", suppliers or ["— нет КП —"], key="ai_supplier",
+                                label_visibility="collapsed")
+        if b3.button(ai.ACTIONS["email"][0], width="stretch", disabled=not (api_key and suppliers), key="ai_email"):
+            pending = (f"{ai.ACTIONS['email'][0]}: {supplier}", ai.action_prompt("email", supplier))
+
+        for m in history:
+            with st.chat_message(m["role"]):
+                st.markdown(m.get("display") or m["content"])
+        question = st.chat_input("Спросите о расчёте или КП…", disabled=not api_key, key="ai_input")
+        if question:
+            pending = (question, question)
+
+        if pending and api_key:
+            display, prompt = pending
+            context = ai.build_context(result, *(ai_quotes or (None, None)),
+                                       sens=sensitivity(category, quantity, inputs, params=PARAMS))
+            with st.chat_message("user"):
+                st.markdown(display)
+            with st.chat_message("assistant"):
+                try:
+                    answer = st.write_stream(ai.chat_stream(ai.build_messages(context, prompt, history),
+                                                            api_key, model=model))
+                except ai.AIError as exc:
+                    st.error(str(exc))
+                    answer = None
+            if answer:
+                history += [{"role": "user", "content": prompt, "display": display},
+                            {"role": "assistant", "content": answer}]
+        if history and st.button("Очистить диалог", key="ai_clear"):
+            history.clear()
+            st.rerun()
 
 # --------------------------------------------------------------------------------------
 with tab_method:

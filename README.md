@@ -20,6 +20,18 @@ streamlit run app.py
 pytest
 ```
 
+## ИИ-помощник
+
+Вкладка «ИИ-помощник» объясняет расчёт, готовит стратегию переговоров и письмо поставщику
+по данным текущего расчёта и КП (модели Claude через [OpenRouter](https://openrouter.ai)).
+
+* **Streamlit:** скопируйте `.streamlit/secrets.toml.example` в `.streamlit/secrets.toml` и впишите
+  `OPENROUTER_API_KEY` (на Streamlit Cloud — *Settings → Secrets*). Файл с ключом в `.gitignore`.
+* **Веб-версия:** на claude.ai работает через аккаунт Claude без ключа; в `index.html` / GitHub Pages
+  пользователь вставляет свой ключ OpenRouter в поле на вкладке — ключ уходит только в OpenRouter.
+
+> Никогда не коммитьте API-ключ в репозиторий.
+
 ## Что умеет
 
 | Блок | Возможности |
@@ -40,9 +52,10 @@ src/pricing_engine.py       Формулы Should-Cost, валидация, prox
 src/quote_analyzer.py       Загрузка и очистка КП, отклонения, z-score, статусы, экономия
 src/data_generator.py       Синтетические КП (фиксированный seed); `python -m src.data_generator`
 src/charts.py               matplotlib / seaborn
+src/ai_assistant.py         ИИ-помощник: контекст расчёта, промпты, OpenRouter (с потоковой выдачей)
 data/category_params.json   Драйверы, defaults, источники — добавление категории без правки UI
 data/sample_quotes*.csv     Примеры КП (в т.ч. `sample_quotes_dirty.csv` с ошибками)
-tests/                      pytest: ядро, анализ КП, графики (83 теста)
+tests/                      pytest: ядро, анализ КП, графики, ИИ-помощник (99 тестов)
 docs/                       BRD, методология, реестр допущений, тест-кейсы, питч
 ```
 

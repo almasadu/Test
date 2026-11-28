@@ -186,6 +186,28 @@ label.file input { position: absolute; inset: 0; opacity: 0; cursor: pointer; }
 .prose li { margin-bottom: 4px; }
 code { font-family: var(--f-mono); font-size: 12.5px; background: var(--surface-2); padding: 1px 5px; border-radius: 3px; }
 .foot { margin-top: 28px; font-size: 12px; color: var(--ink-2); border-top: 1px solid var(--line); padding-top: 12px; }
+
+/* ИИ-помощник */
+.ai-status { display: flex; flex-wrap: wrap; gap: 8px 14px; align-items: center; font-size: 13px; }
+.ai-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; margin-right: 6px; background: var(--c-vat); }
+.ai-dot.on { background: var(--good); }
+.ai-key { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
+.ai-key input[type=password], .ai-key select, .ai-ask textarea, .ai-act select { width: 100%; padding: 7px 10px; border: 1px solid var(--line); border-radius: 4px; background: var(--surface); }
+.ai-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.ai-act { display: inline-flex; gap: 6px; align-items: center; }
+.ai-act select { width: auto; max-width: 200px; }
+.ai-log { display: flex; flex-direction: column; gap: 10px; }
+.msg-u, .msg-a { border-radius: var(--r); padding: 10px 14px; max-width: 100%; overflow-wrap: anywhere; }
+.msg-u { align-self: flex-end; background: var(--accent-soft); max-width: 85%; }
+.msg-a { background: var(--surface-2); }
+.msg-a.err { background: var(--err-bg); color: var(--err-ink); }
+.msg-a h3, .msg-a h4 { font-family: var(--f-display); margin: 10px 0 4px; font-size: 15px; }
+.msg-a p { margin: 0 0 8px; } .msg-a ul, .msg-a ol { margin: 0 0 8px; padding-left: 20px; } .msg-a li { margin-bottom: 3px; }
+.msg-a .thinking { color: var(--ink-2); font-style: italic; }
+.ai-ask { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px; align-items: end; }
+.ai-ask textarea { min-height: 64px; resize: vertical; font-family: var(--f-body); }
+.ai-ask .btns { display: flex; flex-direction: column; gap: 6px; }
+@media (max-width: 560px) { .ai-ask, .ai-key { grid-template-columns: minmax(0, 1fr); } .ai-ask .btns { flex-direction: row; } }
 @media (prefers-reduced-motion: no-preference) { .bar, .dot { transition: left .25s ease, width .25s ease; } }
 </style>
 
@@ -209,11 +231,13 @@ code { font-family: var(--f-mono); font-size: 12.5px; background: var(--surface-
         <button role="tab" data-tab="should-cost">Should-Cost</button>
         <button role="tab" data-tab="quotes">Анализ КП</button>
         <button role="tab" data-tab="sensitivity">Чувствительность</button>
+        <button role="tab" data-tab="ai">ИИ-помощник</button>
         <button role="tab" data-tab="methodology">Методология</button>
       </nav>
       <section id="tab-should-cost" class="stack" role="tabpanel"></section>
       <section id="tab-quotes" class="stack" role="tabpanel" hidden></section>
       <section id="tab-sensitivity" class="stack" role="tabpanel" hidden></section>
+      <section id="tab-ai" class="stack" role="tabpanel" hidden></section>
       <section id="tab-methodology" class="stack" role="tabpanel" hidden></section>
     </main>
   </div>
@@ -494,6 +518,7 @@ const state = {
   cfg: { lower: -5, upper: 8, review: 20, z: 2, coc: 0.16 },
 };
 let result = null;
+let lastQuotes = null; // {rows, sv} для ИИ-помощника
 
 /* ---------- форма ---------- */
 function fieldHTML(k, s, val, err) {
@@ -739,6 +764,7 @@ function renderQuotes(r) {
   const c = CATS[state.cat], cfg = state.cfg;
   if (!state.quotes[state.cat]) demoQuotes(false);
   const src = state.quotes[state.cat];
+  lastQuotes = null;
   let out = "", loaded = null, rows = null, sv = null, err = null;
   try {
     if (src.error) throw new Error(src.error);
@@ -748,7 +774,8 @@ function renderQuotes(r) {
     const scFn = state.reprice ? q => { if (!memo.has(q)) memo.set(q, calculate(state.cat, q, inputs).unit); return memo.get(q); } : () => r.unit;
     rows = analyze(loaded.quotes, scFn, cfg);
     sv = savings(rows, r.q, r.unit);
-  } catch (e) { err = e.message; }
+    lastQuotes = { rows, sv };
+  } catch (e) { err = e.message; lastQuotes = null; }
 
   out += `<div class="card">
     <div class="card-head"><h2>Коммерческие предложения</h2><span class="muted">Источник: <b>${esc(src.label)}</b></span></div>
@@ -806,6 +833,7 @@ function renderQuotes(r) {
     renderQuotes(result);
   });
   el.querySelector("#c-reprice").onchange = e => { state.reprice = e.target.checked; renderQuotes(result); };
+  if (ai.built) renderAI();
   const cp = el.querySelector("#q-copy");
   if (cp) cp.onclick = () => {
     const head = "rank;supplier_name;unit_price;should_cost_unit;abs_diff;pct_diff;z_score;status;quantity;total_price;delivery_days;incoterms;payment_terms_days;effective_unit_price";
@@ -898,6 +926,245 @@ z        = (цена − средняя цена КП) / СКО цен      (n �
     </ul></div>`;
 }
 
+
+/* ---------- ИИ-помощник ---------- */
+const AI_SYSTEM = `Ты — опытный эксперт по закупкам (category manager) и аналитик Should-Cost в Казахстане.
+Тебе передают расчёт справедливой цены (Should-Cost) и, если есть, анализ коммерческих предложений (КП).
+Правила:
+- Опирайся только на переданные данные. Не выдумывай рыночные цены, курсы, названия компаний и факты.
+- Если значение помечено как допущение (proxy), прямо скажи, что его нужно подтвердить.
+- Суммы — в тенге (₸) без НДС, если не сказано иное. Числа пиши с пробелом между тысячами.
+- Отвечай по-русски, кратко и по делу, в Markdown: короткие заголовки, списки, жирным — ключевые цифры.
+- Статусы КП: Fair / Competitive (−5…+8% к Should-Cost), Review Required (+8…+20%),
+  Overpriced / Anomaly (> +20% или z > 2), Below Corridor / Verify (< −5%: риск демпинга или не той спецификации).`;
+const AI_ACTIONS = {
+  explain: ["Объяснить расчёт", "Объясни расчёт Should-Cost для руководителя простым языком: из чего складывается цена (крупнейшие статьи в %), как влияют скидка за объём и маржа, какие допущения самые рискованные и что уточнить в первую очередь (используй анализ чувствительности). До 200 слов."],
+  negotiate: ["Стратегия переговоров", "Подготовь стратегию переговоров по этим КП: с кем торговаться в первую очередь и почему, целевая цена и порог ухода (walk-away) для каждого ключевого поставщика, 2–3 аргумента на основе декомпозиции Should-Cost, что делать с КП ниже коридора и с аномально дорогими, как использовать отсрочку платежа и сроки поставки. Кратко, списками."],
+  email: ["Письмо поставщику", "Напиши деловое письмо поставщику «{supplier}» с просьбой пересмотреть цену. Вежливо, но твёрдо: сошлись на анализ структуры затрат (без раскрытия всех внутренних расчётов), назови целевую цену за единицу, предложи, что можем дать взамен (объём, сроки, условия оплаты), укажи срок ответа. Неизвестное (имена, компания, даты) оставь в [квадратных скобках]. Только текст письма с темой."],
+};
+const OR_MODELS = { "anthropic/claude-haiku-5.5": "Claude Haiku 5.5 — быстро и дёшево", "anthropic/claude-sonnet-5.5": "Claude Sonnet 5.5 — глубже, дороже" };
+const ai = { mode: "pending", sample: null, key: "", remember: false, model: "anthropic/claude-haiku-5.5", log: [], busy: false, ctl: null, built: false };
+const LS_KEY = "should-cost.openrouter-key";
+try { const k = localStorage.getItem(LS_KEY); if (k) { ai.key = k; ai.remember = true; } } catch (_) {}
+
+function aiContext() {
+  const r = result, c = CATS[state.cat], base = r.base || 1, L = [];
+  L.push(`## Категория: ${c.name}; единица: ${c.unit}; объём Q = ${fmtG(r.q)} ${c.unit}`);
+  L.push(`Should-Cost за ${c.unit}: ${fmtInt(r.unit)} ₸ без НДС (${fmtInt(r.gross)} ₸ с НДС ${dec(r.vatRate * 100, 0)}%); на партию: ${fmtInt(r.total)} ₸ без НДС.`);
+  L.push(`Base Cost ${fmtInt(r.base)} ₸; скидка за объём ${dec(r.discount * 100, 1)}% (потолок ${dec(r.values.max_discount * 100, 0)}%); маржа поставщика ${dec(r.margin * 100, 1)}%.`);
+  L.push("### Статьи затрат за единицу");
+  r.items.forEach(it => L.push(`- ${it.name} [${it.bucket}]: ${fmtInt(it.value)} ₸ (${dec(it.value / base * 100, 1)}% от Base Cost)`));
+  if (r.assumptions.length) {
+    L.push("### Допущения (proxy, не подтверждены пользователем)");
+    r.assumptions.forEach(a => L.push(`- ${a.label} = ${a.unit === "доля" ? fmtG(a.value * 100) + "%" : fmtG(a.value) + " " + a.unit}; влияние ${a.impact}; источник для уточнения: ${a.source}`));
+  } else L.push("Все драйверы заданы пользователем (допущений нет).");
+  L.push("### Чувствительность (±10% драйвера → изменение Should-Cost)");
+  sensitivity(state.cat, r.q, r.values, 0.1).slice(0, 5).forEach(s => L.push(`- ${s.label}: ±${dec(s.swingPct / 2, 1)}%`));
+  if (lastQuotes) {
+    const { rows, sv } = lastQuotes;
+    L.push(`### КП поставщиков (n = ${rows.length}; цены за ${c.unit} без НДС)`);
+    rows.slice(0, 30).forEach(x => L.push(`- #${x.rank} ${x.supplier_name}: ${fmtInt(x.unit_price)} ₸ (${pct(x.pct)} к Should-Cost ${fmtInt(x.sc)}), z=${isFinite(x.z) ? dec(x.z, 2) : "—"}, статус ${x.status.label}, кол-во ${fmtG(x.quantity)}, срок ${fmtG(x.delivery_days)} дн., ${x.incoterms}, отсрочка ${fmtG(x.payment_terms_days)} дн., эфф. цена ${fmtInt(x.eff)} ₸`));
+    L.push(`### Экономия на Q = ${fmtG(r.q)}: лучшее КП ${sv.best.supplier_name} (${fmtInt(sv.best.unit_price)} ₸); vs самое дорогое ${fmtInt(sv.vsMax)} ₸; vs среднее ${fmtInt(sv.vsAvg)} ₸; потенциал до Should-Cost ${fmtInt(sv.potential)} ₸.`);
+  }
+  return L.join("\n");
+}
+
+/* Безопасный мини-Markdown: сначала экранирование, потом разметка. */
+function md(text) {
+  const inline = t => esc(t).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/`([^`]+)`/g, "<code>$1</code>");
+  const out = []; let list = null;
+  const close = () => { if (list) { out.push(`</${list}>`); list = null; } };
+  for (const raw of String(text).split(/\r?\n/)) {
+    const line = raw.trimEnd();
+    let m;
+    if (!line.trim()) { close(); continue; }
+    if ((m = line.match(/^#{1,6}\s+(.*)$/))) { close(); out.push(`<h4>${inline(m[1])}</h4>`); continue; }
+    if ((m = line.match(/^\s*[-*•]\s+(.*)$/))) { if (list !== "ul") { close(); out.push("<ul>"); list = "ul"; } out.push(`<li>${inline(m[1])}</li>`); continue; }
+    if ((m = line.match(/^\s*\d+[.)]\s+(.*)$/))) { if (list !== "ol") { close(); out.push("<ol>"); list = "ol"; } out.push(`<li>${inline(m[1])}</li>`); continue; }
+    if (/^\s*(---|\*\*\*)\s*$/.test(line)) { close(); continue; }
+    close(); out.push(`<p>${inline(line)}</p>`);
+  }
+  close();
+  return out.join("");
+}
+
+function sampleError(code) {
+  return ({ not_granted: "Вы не разрешили странице обращаться к Claude. Разрешение можно включить в меню страницы.",
+    sampling_disabled: "Claude недоступен для этого аккаунта.", rate_limited: "Слишком много запросов или исчерпан лимит — попробуйте позже.",
+    session_expired: "Сессия истекла — войдите в claude.ai заново.", refused: "Claude отказался отвечать на этот запрос — переформулируйте его.",
+    empty_completion: "Пустой ответ — переформулируйте вопрос.", prompt_too_large: "Слишком много данных — сократите вопрос." })[code]
+    || "Не удалось получить ответ — попробуйте ещё раз.";
+}
+function orError(status, detail) {
+  const h = { 401: "Ключ OpenRouter не принят — проверьте или перевыпустите его", 402: "На балансе OpenRouter недостаточно средств — пополните его или выберите Haiku",
+    403: "Доступ к модели запрещён для этого ключа", 429: "Слишком много запросов — подождите минуту" }[status]
+    || (status >= 500 ? "Сервис ИИ временно недоступен" : "Ошибка ИИ");
+  return `${h} (HTTP ${status})${detail ? ": " + detail : ""}.`;
+}
+
+async function askOpenRouter(messages, onText, signal) {
+  const body = { model: ai.model, messages, max_tokens: 3000, temperature: 0.3, stream: true,
+    reasoning: ai.model.includes("haiku") ? { enabled: false } : { effort: "low" } };
+  let resp;
+  try {
+    resp = await fetch("https://openrouter.ai/api/v1/chat/completions", { method: "POST", signal,
+      headers: { "Authorization": "Bearer " + ai.key, "Content-Type": "application/json", "X-Title": "Should-Cost Analyzer" },
+      body: JSON.stringify(body) });
+  } catch (e) {
+    if (e.name === "AbortError") throw { cancelled: true };
+    throw new Error("Нет соединения с OpenRouter. Проверьте интернет.");
+  }
+  if (!resp.ok) {
+    let d = ""; try { d = (await resp.json()).error?.message || ""; } catch (_) {}
+    throw new Error(orError(resp.status, d));
+  }
+  const reader = resp.body.getReader(), dec8 = new TextDecoder();
+  let buf = "", text = "", finish = null;
+  try {
+    for (;;) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buf += dec8.decode(value, { stream: true });
+      const lines = buf.split("\n"); buf = lines.pop();
+      for (const line of lines) {
+        if (!line.startsWith("data:")) continue;
+        const data = line.slice(5).trim();
+        if (data === "[DONE]") continue;
+        let obj; try { obj = JSON.parse(data); } catch (_) { continue; }
+        if (obj.error) throw new Error("Ошибка модели: " + (obj.error.message || "неизвестно"));
+        const ch = (obj.choices || [])[0] || {};
+        finish = ch.finish_reason || finish;
+        const delta = ch.delta && ch.delta.content;
+        if (delta) { text += delta; onText(text); }
+      }
+    }
+  } catch (e) {
+    if (e.name === "AbortError") throw { cancelled: true, text };
+    throw e;
+  }
+  if (!text.trim()) throw new Error(finish === "length" ? "Модель исчерпала лимит длины ответа — задайте вопрос уже." : "Модель вернула пустой ответ — попробуйте ещё раз.");
+  return text;
+}
+
+async function askSample(messages, onText, signal) {
+  // sample(): без system-роли — инструкции и данные идут первым user-сообщением
+  const turns = [{ role: "user", content: messages[0].content + "\n\n" + messages[1].content }, ...messages.slice(2)];
+  try {
+    const { text } = await ai.sample(turns, { onText: ({ text }) => onText(text), signal, cache: false });
+    return text;
+  } catch (e) {
+    if (e && e.code === "cancelled") throw { cancelled: true, text: e.text };
+    throw new Error(sampleError(e && e.code));
+  }
+}
+
+async function aiSend(display, prompt) {
+  if (ai.busy || !result) return;
+  const history = ai.log.filter(m => !m.error && m.content).slice(-10).map(m => ({ role: m.role, content: m.content }));
+  const messages = [{ role: "system", content: AI_SYSTEM }, { role: "user", content: "Данные текущего расчёта:\n\n" + aiContext() },
+    { role: "assistant", content: "Данные получил. Задайте вопрос." }, ...history, { role: "user", content: prompt }];
+  const u = { role: "user", content: prompt, display }, a = { role: "assistant", content: "", pending: true };
+  ai.log.push(u, a); ai.busy = true; ai.ctl = new AbortController(); renderAIChat();
+  try {
+    a.content = await (ai.mode === "claude" ? askSample : askOpenRouter)(messages, t => { a.content = t; renderAIChat(); }, ai.ctl.signal);
+  } catch (e) {
+    if (e && e.cancelled) { a.content = (e.text || a.content || "") ; a.note = "Остановлено."; if (!a.content) { ai.log.splice(ai.log.indexOf(u), 2); } }
+    else { a.content = ""; a.error = (e && e.message) || "Не удалось получить ответ."; }
+  } finally { a.pending = false; ai.busy = false; ai.ctl = null; renderAIChat(); }
+}
+
+function renderAIChat() {
+  const log = document.getElementById("ai-log");
+  if (!log) return;
+  log.innerHTML = ai.log.length ? ai.log.map(m => m.role === "user"
+    ? `<div class="msg-u">${esc(m.display || m.content)}</div>`
+    : m.error ? `<div class="msg-a err">${esc(m.error)}</div>`
+    : `<div class="msg-a">${m.content ? md(m.content) : '<span class="thinking">Думаю…</span>'}${m.note ? `<p class="muted">${esc(m.note)}</p>` : ""}</div>`).join("")
+    : `<p class="muted" style="margin:0">Нажмите одну из кнопок выше или задайте свой вопрос — например: «Почему Should-Cost выше прошлой закупки по 340 тыс. ₸?» или «Какие данные запросить у поставщика?»</p>`;
+  const ready = aiReady();
+  document.querySelectorAll("[data-ai-act], #ai-send").forEach(b => { b.disabled = ai.busy || !ready || (b.dataset.needsQuotes && !lastQuotes); });
+  const stop = document.getElementById("ai-stop"); if (stop) stop.hidden = !ai.busy;
+  const clr = document.getElementById("ai-clear"); if (clr) clr.hidden = !ai.log.length || ai.busy;
+}
+const aiReady = () => !!result && (ai.mode === "claude" || (ai.mode === "openrouter" && ai.key.trim().length > 10));
+
+function renderAI() {
+  const el = document.getElementById("tab-ai");
+  if (!result) { el.innerHTML = `<div class="alert info">Исправьте входные данные слева — ИИ-помощнику нужен расчёт.</div>`; ai.built = false; return; }
+  if (!ai.built) {
+    const keyBlock = ai.mode === "openrouter" ? `
+      <div class="ai-key">
+        <div class="field"><label for="ai-key"><span>Ключ OpenRouter</span><span class="u">sk-or-v1-…</span></label>
+          <input id="ai-key" type="password" autocomplete="off" value="${esc(ai.key)}" placeholder="Вставьте свой ключ"></div>
+        <div class="field"><label for="ai-model"><span>Модель</span></label>
+          <select id="ai-model">${Object.entries(OR_MODELS).map(([k, v]) => `<option value="${k}"${k === ai.model ? " selected" : ""}>${esc(v)}</option>`).join("")}</select></div>
+      </div>
+      <label style="display:flex;gap:6px;align-items:center;font-size:13px"><input type="checkbox" id="ai-remember" ${ai.remember ? "checked" : ""}> Запомнить ключ в этом браузере</label>
+      <p class="muted" style="margin:0;font-size:12.5px">Ключ уходит только напрямую в OpenRouter из вашего браузера и нигде больше не сохраняется. Не вставляйте ключ на чужом компьютере. Получить ключ: openrouter.ai → Keys.</p>` : "";
+    const status = ai.mode === "claude" ? `<span><span class="ai-dot on"></span>Подключено: Claude через ваш аккаунт claude.ai — ключ не нужен. При первом запросе браузер попросит разрешение.</span>`
+      : ai.mode === "openrouter" ? `<span><span class="ai-dot ${ai.key ? "on" : ""}" id="ai-dot"></span>Подключение через OpenRouter</span>`
+      : ai.mode === "none" ? `<span><span class="ai-dot"></span>ИИ недоступен в этом просмотре. Откройте страницу в claude.ai или локальный файл index.html.</span>`
+      : `<span><span class="ai-dot"></span>Проверяю подключение к ИИ…</span>`;
+    el.innerHTML = `
+      <div class="card">
+        <div class="card-head"><h2>ИИ-помощник закупщика</h2></div>
+        <p class="muted" style="margin:0">Модель видит текущий расчёт, допущения, чувствительность и КП с вкладки «Анализ КП» и отвечает только по ним.</p>
+        <div class="ai-status">${status}</div>
+        ${keyBlock}
+      </div>
+      <div class="card">
+        <div class="ai-actions">
+          <button class="btn primary" type="button" data-ai-act="explain">${AI_ACTIONS.explain[0]}</button>
+          <button class="btn" type="button" data-ai-act="negotiate" data-needs-quotes="1">${AI_ACTIONS.negotiate[0]}</button>
+          <span class="ai-act"><button class="btn" type="button" data-ai-act="email" data-needs-quotes="1">${AI_ACTIONS.email[0]}</button>
+            <label class="sr" for="ai-supplier" hidden>Поставщик</label><select id="ai-supplier" aria-label="Поставщик для письма"></select></span>
+        </div>
+        <div class="ai-log" id="ai-log" aria-live="polite"></div>
+        <form class="ai-ask" id="ai-form">
+          <textarea id="ai-q" placeholder="Спросите о расчёте или КП…" aria-label="Вопрос ИИ-помощнику"></textarea>
+          <div class="btns"><button class="btn primary" type="submit" id="ai-send">Отправить</button>
+            <button class="btn" type="button" id="ai-stop" hidden>Стоп</button>
+            <button class="btn" type="button" id="ai-clear" hidden>Очистить</button></div>
+        </form>
+      </div>`;
+    ai.built = true;
+    el.querySelectorAll("[data-ai-act]").forEach(b => b.onclick = () => {
+      const act = b.dataset.aiAct, sup = document.getElementById("ai-supplier").value;
+      const [label, prompt] = AI_ACTIONS[act];
+      aiSend(act === "email" ? `${label}: ${sup}` : label, prompt.replace("{supplier}", sup));
+    });
+    el.querySelector("#ai-form").onsubmit = e => {
+      e.preventDefault();
+      const q = el.querySelector("#ai-q"); const v = q.value.trim();
+      if (!v || !aiReady()) return;
+      q.value = ""; aiSend(v, v);
+    };
+    el.querySelector("#ai-q").onkeydown = e => { if (e.key === "Enter" && (e.ctrlKey || e.metaKey)) el.querySelector("#ai-form").requestSubmit(); };
+    el.querySelector("#ai-stop").onclick = () => ai.ctl && ai.ctl.abort();
+    el.querySelector("#ai-clear").onclick = () => { ai.log = []; renderAIChat(); };
+    const keyIn = el.querySelector("#ai-key");
+    if (keyIn) {
+      const saveKey = () => { try { if (ai.remember && ai.key) localStorage.setItem(LS_KEY, ai.key); else localStorage.removeItem(LS_KEY); } catch (_) {} };
+      keyIn.oninput = () => { ai.key = keyIn.value.trim(); document.getElementById("ai-dot").classList.toggle("on", !!ai.key); saveKey(); renderAIChat(); };
+      el.querySelector("#ai-remember").onchange = e => { ai.remember = e.target.checked; saveKey(); };
+      el.querySelector("#ai-model").onchange = e => { ai.model = e.target.value; };
+    }
+  }
+  const sel = document.getElementById("ai-supplier"), prev = sel.value;
+  const names = lastQuotes ? lastQuotes.rows.map(x => x.supplier_name) : [];
+  sel.innerHTML = names.length ? names.map(n => `<option${n === prev ? " selected" : ""}>${esc(n)}</option>`).join("") : "<option>— нет КП —</option>";
+  sel.disabled = !names.length;
+  renderAIChat();
+}
+
+async function initAI() {
+  if (window.claude && typeof window.claude.use === "function") {
+    try { ai.sample = await window.claude.use("sample"); } catch (_) { ai.sample = null; }
+    ai.mode = ai.sample ? "claude" : "none";
+  } else ai.mode = "openrouter";
+  ai.built = false; renderAI();
+}
+
 /* ---------- оркестрация ---------- */
 function compute() {
   const inp = state.inputs[state.cat];
@@ -911,7 +1178,7 @@ function compute() {
 }
 function renderResults() {
   renderKpis(result); renderProxy(result);
-  renderShouldCost(result); renderQuotes(result); renderSensitivity(result); renderMethodology();
+  renderShouldCost(result); renderQuotes(result); renderSensitivity(result); renderAI(); renderMethodology();
 }
 function renderAll() {
   document.getElementById("cats").innerHTML = Object.entries(CATS).map(([k, c]) => `<button type="button" data-cat="${k}" aria-pressed="${k === state.cat}">${esc(c.name)}</button>`).join("");
@@ -959,5 +1226,6 @@ document.getElementById("tabs").addEventListener("click", e => {
 window.addEventListener("hashchange", () => setTab(location.hash.slice(1)));
 
 renderAll();
+initAI();
 setTab(location.hash.slice(1) || "should-cost");
 </script>
