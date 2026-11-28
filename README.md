@@ -1,0 +1,49 @@
+# Multi-Category Should-Cost & Quote Analyzer
+
+Прототип инструмента закупщика: рассчитывает **справедливую цену закупки (Should-Cost)** снизу вверх
+из драйверов затрат и сравнивает с ней **коммерческие предложения (КП)** поставщиков.
+
+Категории MVP: **Металлопрокат** · **Авто/ЖД логистика** · **IT-оборудование**.
+
+## Быстрый старт
+
+```bash
+pip install -r requirements.txt
+streamlit run app.py
+pytest
+```
+
+## Что умеет
+
+| Блок | Возможности |
+|---|---|
+| Should-Cost | Raw + Conversion + Logistics & Duties → скидка за объём (с потолком 15%) → маржа → net / gross (НДС) |
+| Допущения | Пустое поле → справочное значение (proxy) + флаг и уровень влияния в UI |
+| Анализ КП | CSV/XLSX или демо; `pct_diff`, `z_score`, статусы Fair / Review / Overpriced / Below; эффективная цена с учётом отсрочки; ранжирование и экономия |
+| Валидация | Q ≤ 0, отрицательные значения, NaN, нечисловые ячейки, «1 234,50», один поставщик, σ = 0, экстремальный объём — без падений |
+| Графики | Waterfall, КП vs Should-Cost с коридором, boxplot + stripplot, tornado чувствительности, кривая скидки; экспорт PNG/SVG |
+| Методология | Отдельная вкладка: формулы, источники данных, допущения, edge cases |
+
+## Структура
+
+```
+app.py                      Streamlit UI (только ввод/вывод)
+src/pricing_engine.py       Формулы Should-Cost, валидация, proxy, чувствительность
+src/quote_analyzer.py       Загрузка и очистка КП, отклонения, z-score, статусы, экономия
+src/data_generator.py       Синтетические КП (фиксированный seed); `python -m src.data_generator`
+src/charts.py               matplotlib / seaborn
+data/category_params.json   Драйверы, defaults, источники — добавление категории без правки UI
+data/sample_quotes*.csv     Примеры КП (в т.ч. `sample_quotes_dirty.csv` с ошибками)
+tests/                      pytest: ядро, анализ КП, графики (83 теста)
+docs/                       BRD, методология, реестр допущений, тест-кейсы, питч
+```
+
+## Документация
+
+* [docs/BRD.md](docs/BRD.md) — цели, бизнес-правила BR-xx, требования FR-xx, открытые вопросы
+* [docs/methodology.md](docs/methodology.md) — формулы по категориям, источники данных
+* [docs/assumptions_log.md](docs/assumptions_log.md) — реестр допущений A-xx и прокси P-xx
+* [docs/test_cases.md](docs/test_cases.md) — тест-кейсы TC-xx ↔ имена pytest-тестов
+* [docs/pitch.md](docs/pitch.md) — питч проекта на 3–5 минут
+
+> Значения по умолчанию — демонстрационные ориентиры, а не рыночные котировки.

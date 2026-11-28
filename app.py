@@ -1,0 +1,332 @@
+"""Multi-Category Should-Cost & Quote Analyzer — Streamlit UI.
+
+Запуск: streamlit run app.py
+UI только собирает ввод и показывает результат; вся логика — в src/ (NFR-02).
+"""
+from __future__ import annotations
+
+from pathlib import Path
+
+import matplotlib.pyplot as plt
+import pandas as pd
+import streamlit as st
+
+from src import charts
+from src.data_generator import add_dirty_rows, generate_quotes
+from src.pricing_engine import (
+    ValidationError, calculate_should_cost, discount_curve, get_param_specs, list_categories, load_params,
+    sensitivity,
+)
+from src.quote_analyzer import (
+    STATUS_BELOW, STATUS_FAIR, STATUS_ORDER, STATUS_OVER, STATUS_REVIEW, AnalysisConfig, QuoteValidationError,
+    analyze_quotes, load_quotes, savings_summary,
+)
+
+ROOT = Path(__file__).resolve().parent
+DOCS = ROOT / "docs"
+
+st.set_page_config(page_title="Should-Cost & Quote Analyzer", page_icon="📊", layout="wide")
+
+PARAMS = load_params()
+CATEGORIES = list_categories(PARAMS)
+IMPACT_RU = {"high": "🔴 высокое", "medium": "🟠 среднее", "low": "⚪ низкое"}
+STATUS_BG = {STATUS_FAIR: "#e3f6e6", STATUS_REVIEW: "#fff4d6", STATUS_BELOW: "#fde7dc", STATUS_OVER: "#fadcdc"}
+
+
+def money(v: float) -> str:
+    return f"{v:,.0f}".replace(",", " ") + " ₸"
+
+
+def fmt_table(df: pd.DataFrame, fmt: dict) -> pd.DataFrame:
+    """Форматирует колонки в строки для отображения (пробел — разделитель тысяч)."""
+    out = df.copy()
+    for col, f in fmt.items():
+        if col in out:
+            out[col] = out[col].map(lambda v, f=f: "—" if pd.isna(v) else f(v))
+    return out
+
+
+def num(v: float) -> str:
+    return f"{v:,.0f}".replace(",", " ")
+
+
+def show_fig(fig, name: str) -> None:
+    st.pyplot(fig, width="stretch")
+    c1, c2, _ = st.columns([1, 1, 6])
+    c1.download_button("PNG", charts.fig_to_bytes(fig, "png"), f"{name}.png", "image/png", key=f"png_{name}")
+    c2.download_button("SVG", charts.fig_to_bytes(fig, "svg"), f"{name}.svg", "image/svg+xml", key=f"svg_{name}")
+    plt.close(fig)
+
+
+# ======================================================================================
+# Sidebar: ввод
+# ======================================================================================
+with st.sidebar:
+    st.header("Параметры расчёта")
+    category = st.selectbox("Категория закупки", list(CATEGORIES), format_func=CATEGORIES.get)
+    cat_cfg = PARAMS["categories"][category]
+    st.caption(f"Пример: {cat_cfg['example']}")
+
+    quantity = st.number_input(
+        f"Объём закупки Q, {cat_cfg['unit']}", value=float(cat_cfg["default_quantity"]), step=1.0,
+        key=f"{category}_quantity", help="Обязательное поле. Q ≤ 0 блокирует расчёт (BR-07).",
+    )
+    st.info("Пустое поле → подставляется справочное значение (proxy) и расчёт помечается флагом.", icon="ℹ️")
+
+    specs = get_param_specs(category, PARAMS)
+    inputs: dict[str, float | None] = {}
+
+    def param_input(name: str, spec: dict) -> None:
+        is_share = spec["unit"] == "доля"
+        default = spec["default"] * 100 if is_share else spec["default"]
+        unit = "%" if is_share else spec["unit"]
+        val = st.number_input(
+            f"{spec['label']}, {unit}", value=None, placeholder=f"proxy: {default:g}",
+            key=f"{category}_{name}", help=f"Источник: {spec['source']}. Влияние: {spec.get('impact', 'low')}.",
+            format="%.4g" if is_share else "%.2f",
+        )
+        inputs[name] = None if val is None else (val / 100 if is_share else val)
+
+    with st.expander(f"Драйверы категории «{cat_cfg['name']}»", expanded=True):
+        for n, s in specs.items():
+            if s["group"] == "category":
+                param_input(n, s)
+    with st.expander("Общие драйверы (курс, налоги, маржа)", expanded=False):
+        for n, s in specs.items():
+            if s["group"] == "common":
+                param_input(n, s)
+
+    def fill_defaults(clear: bool = False) -> None:
+        for n, s in specs.items():
+            st.session_state[f"{category}_{n}"] = None if clear else (
+                s["default"] * 100 if s["unit"] == "доля" else s["default"])
+
+    st.button("Заполнить поля справочными значениями", on_click=fill_defaults, width="stretch", key="btn_fill")
+    st.button("Очистить поля (всё — proxy)", on_click=fill_defaults, kwargs={"clear": True}, key="btn_clear",
+              width="stretch")
+
+# ======================================================================================
+# Расчёт
+# ======================================================================================
+st.title("Should-Cost & Quote Analyzer")
+st.caption(f"Категория: **{cat_cfg['name']}** · единица: {cat_cfg['unit_long']} · валюта расчёта: KZT, без НДС")
+
+result = None
+try:
+    result = calculate_should_cost(category, quantity, inputs, PARAMS)
+except ValidationError as exc:
+    st.error("**Расчёт заблокирован — исправьте входные данные:**\n\n" + "\n".join(f"- {e}" for e in exc.errors))
+
+tab_sc, tab_quotes, tab_sens, tab_method = st.tabs(
+    ["📊 Should-Cost", "📥 Анализ КП", "🎯 Чувствительность", "📘 Методология и требования"]
+)
+
+# --------------------------------------------------------------------------------------
+with tab_sc:
+    if result is None:
+        st.warning("Нет результата: см. ошибки валидации выше.")
+    else:
+        c = st.columns(4)
+        c[0].metric(f"Should-Cost за {result.unit} (без НДС)", money(result.should_cost_unit))
+        c[1].metric(f"Should-Cost за {result.unit} (с НДС)", money(result.should_cost_unit_gross))
+        c[2].metric("Партия (без НДС)", money(result.should_cost_total))
+        c[3].metric("Скидка за объём", f"{result.discount:.1%}",
+                    help=f"Потолок {result.inputs_used['max_discount']:.0%}")
+        for w in result.warnings:
+            st.warning(w)
+
+        if result.assumptions:
+            high = [a for a in result.assumptions if a.impact == "high"]
+            msg = f"⚠️ **Использованы допущения / Proxy: {len(result.assumptions)}**"
+            if high:
+                msg += " — в т.ч. с высоким влиянием: " + ", ".join(a.label for a in high)
+            (st.warning if high else st.info)(msg)
+            with st.expander("Список допущений (подробнее — docs/assumptions_log.md)"):
+                st.dataframe(pd.DataFrame([{
+                    "Параметр": a.label, "Значение": f"{a.value * 100:g} %" if a.unit == "доля" else f"{a.value:g} {a.unit}",
+                    "Источник прокси": a.source, "Влияние": IMPACT_RU.get(a.impact, a.impact),
+                } for a in result.assumptions]), hide_index=True, width="stretch")
+        else:
+            st.success("Все драйверы заданы пользователем — допущения не использованы.")
+
+        o1, o2 = st.columns(2)
+        include_vat = o1.toggle("Показать НДС в каскаде", value=False)
+        per_total = o2.toggle("Каскад на всю партию", value=False)
+        show_fig(charts.waterfall_chart(result, include_vat=include_vat, per="total" if per_total else "unit"),
+                 f"waterfall_{category}")
+
+        left, right = st.columns([3, 2])
+        with left:
+            st.subheader("Разложение Base Cost")
+            bd = result.breakdown_df()
+            st.dataframe(fmt_table(bd, {"KZT за ед.": num, "Доля Base Cost, %": lambda v: f"{v:.1f}"}),
+                         hide_index=True, width="stretch")
+        with right:
+            st.subheader("Итог")
+            st.dataframe(pd.DataFrame({
+                "Показатель": ["Base Cost", "− скидка за объём", "+ маржа", "Should-Cost net", "НДС", "Should-Cost gross"],
+                "KZT за ед.": [result.base_cost_unit, -result.discount_amount_unit, result.margin_amount_unit,
+                               result.should_cost_unit, result.vat_amount_unit, result.should_cost_unit_gross],
+            }).pipe(fmt_table, {"KZT за ед.": num}), hide_index=True, width="stretch")
+
+        st.subheader("Скидка за объём")
+        curve = discount_curve(category, result.inputs_used["max_discount"],
+                               q_max=max(result.quantity * 5, cat_cfg["default_quantity"] * 50), params=PARAMS)
+        show_fig(charts.discount_curve_chart(curve, result.quantity, result.discount, result.unit,
+                                             result.inputs_used["max_discount"],
+                                             stepwise=cat_cfg["discount"]["model"] == "tiered"),
+                 f"discount_{category}")
+
+# --------------------------------------------------------------------------------------
+with tab_quotes:
+    if result is None:
+        st.warning("Сначала исправьте входные данные — без Should-Cost сравнивать КП не с чем.")
+    else:
+        st.markdown(
+            "Обязательные колонки: `supplier_name`, `unit_price`, `quantity`, `delivery_days`; "
+            "опционально: `incoterms`, `payment_terms_days`. Цены — KZT за единицу без НДС. "
+            "Разделитель `,` или `;`, числа вида `1 234,50` поддерживаются."
+        )
+
+        # источник КП хранится в session_state и привязан к категории
+        if st.session_state.get("quotes_category") != category:
+            st.session_state.pop("quotes", None)
+            st.session_state["quotes_category"] = category
+
+        def on_upload():
+            f = st.session_state.get("uploader")
+            if f is not None:
+                st.session_state["quotes"] = ("file", f.name, f.getvalue())
+
+        b1, b2, b3 = st.columns([2, 2, 3])
+        seed = b3.number_input("seed демо-данных", value=42, step=1, min_value=0)
+        if b1.button("Загрузить демо-КП", type="primary", width="stretch", key="btn_demo"):
+            st.session_state["quotes"] = ("demo", "Демо-КП", generate_quotes(
+                category, result.should_cost_unit, result.quantity, n_suppliers=7, seed=int(seed)))
+        if b2.button("Демо-КП с ошибками в данных", width="stretch", key="btn_dirty"):
+            st.session_state["quotes"] = ("demo", "Демо-КП с ошибками", add_dirty_rows(generate_quotes(
+                category, result.should_cost_unit, result.quantity, n_suppliers=7, seed=int(seed))))
+        st.file_uploader("…или загрузите CSV / Excel", type=["csv", "xlsx", "xls"], key="uploader",
+                         on_change=on_upload)
+
+        with st.expander("Настройки оценки (коридор, z-score, стоимость денег)"):
+            k1, k2, k3, k4, k5 = st.columns(5)
+            cfg = AnalysisConfig(
+                lower_pct=k1.number_input("Нижняя граница Fair, %", value=-5.0, max_value=0.0, step=0.5),
+                upper_pct=k2.number_input("Верхняя граница Fair, %", value=8.0, min_value=0.0, step=0.5),
+                review_upper_pct=k3.number_input("Порог Overpriced, %", value=20.0, min_value=0.0, step=1.0),
+                z_threshold=k4.number_input("Порог |z|", value=2.0, min_value=0.5, step=0.1),
+                cost_of_capital=k5.number_input("Стоимость капитала, % год.", value=16.0, min_value=0.0, step=1.0) / 100,
+            )
+            reprice = st.checkbox("Пересчитывать Should-Cost под количество в каждом КП (BR-15)", value=True)
+
+        source = st.session_state.get("quotes")
+        if source is None:
+            st.info("Загрузите файл или нажмите «Загрузить демо-КП».")
+        else:
+            kind, label, payload = source
+            st.caption(f"Источник: **{label}**")
+            try:
+                cfg.validate()
+                loaded = load_quotes(payload) if kind == "demo" else load_quotes(payload, filename=label)
+                for w in loaded.warnings:
+                    st.warning(w)
+                if not loaded.rejected.empty:
+                    with st.expander(f"Исключённые строки ({len(loaded.rejected)})"):
+                        st.dataframe(loaded.rejected[["source_row", "supplier_name", "unit_price", "quantity",
+                                                      "delivery_days", "reason"]], hide_index=True,
+                                     width="stretch")
+
+                sc_fn = (lambda q: calculate_should_cost(category, q, inputs, PARAMS).should_cost_unit) \
+                    if reprice else result.should_cost_unit
+                analysis = analyze_quotes(loaded.quotes, sc_fn, cfg)
+                summary = savings_summary(analysis, result.quantity, result.should_cost_unit)
+
+                m = st.columns(4)
+                m[0].metric(f"Лучшее КП: {summary['best_supplier']}", money(summary["best_unit_price"]),
+                            help="Лучшая эффективная цена среди КП со статусом Fair / Review (BR-17)")
+                m[1].metric("Экономия vs самое дорогое КП", money(summary["savings_vs_max"]))
+                m[2].metric("Экономия vs среднее КП", money(summary["savings_vs_avg"]))
+                m[3].metric("Потенциал переговоров до Should-Cost", money(summary["negotiation_potential"]),
+                            f"−{summary['negotiation_potential_pct']:.1f}% к лучшему КП" if summary[
+                                "negotiation_potential"] else None, delta_color="off",
+                            help="Сколько можно снять с лучшего КП до уровня Should-Cost. 0 — лучшее КП уже ≤ Should-Cost.")
+                st.caption(f"Экономия — на запрошенный объём Q = {result.quantity:g} {result.unit}. "
+                           "Лучшее КП — среди Fair / Review по эффективной цене с учётом отсрочки (BR-17).")
+                if summary["status_counts"].get(STATUS_BELOW):
+                    st.warning("Есть КП ниже коридора: проверьте спецификацию, условия поставки и риск демпинга "
+                               "до того, как выбирать их.")
+
+                view = analysis.rename(columns={
+                    "rank": "Ранг", "supplier_name": "Поставщик", "unit_price": "Цена за ед.",
+                    "should_cost_unit": "Should-Cost", "abs_diff": "Δ, KZT", "pct_diff": "Δ, %", "z_score": "z-score",
+                    "status": "Статус", "quantity": "Кол-во", "total_price": "Сумма КП", "delivery_days": "Срок, дн.",
+                    "incoterms": "Incoterms", "payment_terms_days": "Отсрочка, дн.",
+                    "effective_unit_price": "Эфф. цена",
+                }).drop(columns=["z_outlier", "source_row"], errors="ignore")
+                shown = fmt_table(view, {**{c: num for c in ["Цена за ед.", "Should-Cost", "Δ, KZT", "Сумма КП",
+                                                             "Эфф. цена"]},
+                                         "Кол-во": lambda v: f"{v:g}", "Срок, дн.": lambda v: f"{v:g}",
+                                         "Отсрочка, дн.": lambda v: f"{v:g}",
+                                         "Δ, %": lambda v: f"{v:+.1f}", "z-score": lambda v: f"{v:+.2f}"})
+                styled = shown.style.map(lambda s: f"background-color: {STATUS_BG.get(s, '')}", subset=["Статус"])
+                st.subheader("Ранжирование поставщиков")
+                st.dataframe(styled, hide_index=True, width="stretch")
+                st.download_button("Скачать анализ (CSV)", analysis.to_csv(index=False).encode("utf-8-sig"),
+                                   f"quote_analysis_{category}.csv", "text/csv")
+
+                show_fig(charts.quotes_comparison_chart(analysis, result.should_cost_unit, cfg, unit=result.unit),
+                         f"quotes_vs_should_cost_{category}")
+                show_fig(charts.price_distribution_chart(analysis, result.should_cost_unit, unit=result.unit),
+                         f"price_distribution_{category}")
+            except (QuoteValidationError, ValueError) as exc:
+                st.error(f"Не удалось проанализировать КП: {exc}")
+
+# --------------------------------------------------------------------------------------
+with tab_sens:
+    if result is None:
+        st.warning("Нет результата: см. ошибки валидации выше.")
+    else:
+        delta = st.slider("Шаг изменения драйвера, ±%", 5, 30, 10, step=5) / 100
+        sens = sensitivity(category, quantity, inputs, delta=delta, params=PARAMS)
+        st.markdown("Какие данные важнее всего уточнить перед переговорами: каждый драйвер по очереди "
+                    f"изменяется на ±{delta:.0%} при прочих равных.")
+        show_fig(charts.tornado_chart(sens, result.should_cost_unit, delta=delta), f"tornado_{category}")
+        st.dataframe(sens[["label", "value", "sc_low", "sc_high", "swing_pct"]].rename(columns={
+            "label": "Драйвер", "value": "Значение", "sc_low": f"Should-Cost при −{delta:.0%}",
+            "sc_high": f"Should-Cost при +{delta:.0%}", "swing_pct": "Размах, %"}).pipe(fmt_table, {
+            "Значение": lambda v: f"{v:g}", f"Should-Cost при −{delta:.0%}": num, f"Should-Cost при +{delta:.0%}": num,
+            "Размах, %": lambda v: f"{v:.2f}"}), hide_index=True, width="stretch")
+
+# --------------------------------------------------------------------------------------
+with tab_method:
+    st.header("Методология расчёта")
+    st.latex(r"\text{Base Cost}_{unit} = \text{Raw/Component} + \text{Conversion/Processing} + \text{Logistics \& Duties}")
+    st.latex(r"\text{Volume Factor} = 1 - \text{Discount}(Q),\quad 0 \le \text{Discount}(Q) \le \text{max\_discount}")
+    st.latex(r"\text{Should-Cost}_{unit} = \text{Base Cost}_{unit} \times \text{Volume Factor} \times (1 + \text{Target Margin})")
+    st.latex(r"\text{Should-Cost}_{total} = \text{Should-Cost}_{unit} \times Q")
+    st.latex(r"\text{pct\_diff} = \frac{p - \text{SC}}{\text{SC}} \times 100,\qquad z = \frac{p - \bar p}{\sigma_p}")
+
+    st.subheader("Правила оценки КП")
+    st.table(pd.DataFrame({
+        "Статус": [STATUS_OVER, STATUS_BELOW, STATUS_REVIEW, STATUS_FAIR],
+        "Условие (проверка сверху вниз)": ["pct_diff > +20% или z > 2", "pct_diff < −5% или z < −2",
+                                           "+8% < pct_diff ≤ +20%", "−5% ≤ pct_diff ≤ +8%"],
+        "Действие закупщика": ["Исключить / жёсткие переговоры", "Проверить спецификацию и риск демпинга",
+                               "Переговоры о снижении", "Можно принимать"],
+    }))
+
+    st.subheader(f"Входные данные и источники — {cat_cfg['name']}")
+    st.dataframe(pd.DataFrame([{
+        "Драйвер": s["label"], "Ключ": n, "Ед.": s["unit"], "Default (proxy)": s["default"],
+        "Влияние": IMPACT_RU.get(s.get("impact"), ""), "Ожидаемый источник": s["source"],
+        "Группа": "категория" if s["group"] == "category" else "общий",
+    } for n, s in get_param_specs(category, PARAMS).items()]), hide_index=True, width="stretch")
+
+    for title, fname in [("Математическая модель (methodology.md)", "methodology.md"),
+                         ("Допущения и ограничения (assumptions_log.md)", "assumptions_log.md"),
+                         ("Граничные случаи и тест-кейсы (test_cases.md)", "test_cases.md"),
+                         ("Бизнес-требования (BRD.md)", "BRD.md")]:
+        with st.expander(title):
+            path = DOCS / fname
+            st.markdown(path.read_text(encoding="utf-8") if path.exists() else f"Файл {fname} не найден.")

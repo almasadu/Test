@@ -1,0 +1,338 @@
+{
+  "_meta": {
+    "version": "1.0",
+    "calc_currency": "KZT",
+    "price_basis": "Цены сравниваются без НДС (net). НДС показывается справочно.",
+    "updated": "2026-11-28",
+    "note": "Все значения default — прокси для демо, а не рыночные котировки. Перед использованием заменить на данные из ERP / прайс-листов / биржевых индексов."
+  },
+  "common": {
+    "fx_rate": {
+      "label": "Курс USD→KZT",
+      "unit": "KZT/USD",
+      "default": 520.0,
+      "min": 0.0001,
+      "max": 5000,
+      "impact": "high",
+      "source": "Нацбанк РК, официальный курс на дату расчёта"
+    },
+    "duty_rate": {
+      "label": "Таможенная пошлина",
+      "unit": "доля",
+      "default": 0.0,
+      "min": 0.0,
+      "max": 1.0,
+      "impact": "medium",
+      "source": "ЕТТ ЕАЭС по коду ТН ВЭД"
+    },
+    "vat_rate": {
+      "label": "НДС",
+      "unit": "доля",
+      "default": 0.16,
+      "min": 0.0,
+      "max": 0.5,
+      "impact": "low",
+      "source": "Налоговый кодекс РК (ставка 2026)"
+    },
+    "overhead_rate": {
+      "label": "Накладные расходы поставщика",
+      "unit": "доля",
+      "default": 0.05,
+      "min": 0.0,
+      "max": 1.0,
+      "impact": "medium",
+      "source": "Бенчмарк SG&A по отрасли / финотчётность поставщиков"
+    },
+    "target_margin": {
+      "label": "Целевая маржа поставщика",
+      "unit": "доля",
+      "default": 0.08,
+      "min": 0.0,
+      "max": 1.0,
+      "impact": "high",
+      "source": "Бенчмарк EBIT-маржи отрасли"
+    },
+    "max_discount": {
+      "label": "Потолок скидки за объём",
+      "unit": "доля",
+      "default": 0.15,
+      "min": 0.0,
+      "max": 0.5,
+      "impact": "medium",
+      "source": "Политика категории (BRD BR-06)"
+    }
+  },
+  "categories": {
+    "metal": {
+      "name": "Металлопрокат",
+      "unit": "т",
+      "unit_long": "тонна",
+      "example": "Арматура А500С Ø12, доставка ЖД до склада в РК",
+      "default_quantity": 120,
+      "discount": {
+        "model": "tiered",
+        "tiers": [
+          [
+            0,
+            0.0
+          ],
+          [
+            50,
+            0.02
+          ],
+          [
+            200,
+            0.05
+          ],
+          [
+            500,
+            0.08
+          ],
+          [
+            1000,
+            0.12
+          ]
+        ]
+      },
+      "overrides": {
+        "overhead_rate": 0.05,
+        "target_margin": 0.08,
+        "duty_rate": 0.0
+      },
+      "params": {
+        "base_price_usd": {
+          "label": "Рыночная цена",
+          "unit": "USD/т",
+          "default": 560.0,
+          "min": 0.0,
+          "max": 10000,
+          "impact": "high",
+          "source": "Биржевой индекс (LME/Metal Expert), прайс меткомбината"
+        },
+        "grade_premium_pct": {
+          "label": "Надбавка за марку/профиль",
+          "unit": "доля",
+          "default": 0.04,
+          "min": 0.0,
+          "max": 1.0,
+          "impact": "medium",
+          "source": "Прайс-лист производителя, экстры за марку стали"
+        },
+        "processing_cost_per_t": {
+          "label": "Переработка (резка/гибка)",
+          "unit": "KZT/т",
+          "default": 12000.0,
+          "min": 0.0,
+          "max": 1000000,
+          "impact": "low",
+          "source": "Прайс металлобазы / сервисного центра"
+        },
+        "distance_km": {
+          "label": "Расстояние доставки",
+          "unit": "км",
+          "default": 1200.0,
+          "min": 0.0,
+          "max": 20000,
+          "impact": "medium",
+          "source": "Маршрут ЖД (Тарифное руководство), карта"
+        },
+        "tariff_per_tkm": {
+          "label": "Тариф перевозки",
+          "unit": "KZT/(т·км)",
+          "default": 11.0,
+          "min": 0.0,
+          "max": 1000,
+          "impact": "medium",
+          "source": "Тарифы КТЖ / экспедитора"
+        },
+        "fixed_order_cost": {
+          "label": "Фикс. расходы на партию (погрузка, документы)",
+          "unit": "KZT/партия",
+          "default": 180000.0,
+          "min": 0.0,
+          "max": 100000000,
+          "impact": "low",
+          "source": "Счета экспедитора за прошлые поставки"
+        }
+      }
+    },
+    "logistics": {
+      "name": "Авто/ЖД логистика",
+      "unit": "рейс",
+      "unit_long": "рейс (отправка)",
+      "example": "Автоперевозка FTL Алматы → Астана, 20 т / 82 м³",
+      "default_quantity": 24,
+      "discount": {
+        "model": "log",
+        "k": 0.03,
+        "q0": 5
+      },
+      "overrides": {
+        "overhead_rate": 0.07,
+        "target_margin": 0.1,
+        "duty_rate": 0.0
+      },
+      "params": {
+        "rate_per_km": {
+          "label": "Базовая ставка на 1 ТС",
+          "unit": "KZT/км",
+          "default": 420.0,
+          "min": 0.0,
+          "max": 100000,
+          "impact": "high",
+          "source": "Тарифы перевозчиков, биржи грузов (ATI и аналоги)"
+        },
+        "distance_km": {
+          "label": "Расстояние маршрута",
+          "unit": "км",
+          "default": 1250.0,
+          "min": 0.0,
+          "max": 20000,
+          "impact": "high",
+          "source": "Маршрутизатор / карта"
+        },
+        "cargo_weight_t": {
+          "label": "Вес груза на отправку",
+          "unit": "т",
+          "default": 18.0,
+          "min": 0.0,
+          "max": 10000,
+          "impact": "medium",
+          "source": "Спецификация отгрузки / ERP"
+        },
+        "cargo_volume_m3": {
+          "label": "Объём груза на отправку",
+          "unit": "м³",
+          "default": 60.0,
+          "min": 0.0,
+          "max": 100000,
+          "impact": "medium",
+          "source": "Спецификация отгрузки / ERP"
+        },
+        "truck_capacity_t": {
+          "label": "Грузоподъёмность ТС",
+          "unit": "т",
+          "default": 20.0,
+          "min": 0.001,
+          "max": 1000,
+          "impact": "medium",
+          "source": "Тип ТС (еврофура)"
+        },
+        "truck_capacity_m3": {
+          "label": "Вместимость ТС",
+          "unit": "м³",
+          "default": 82.0,
+          "min": 0.001,
+          "max": 10000,
+          "impact": "medium",
+          "source": "Тип ТС (еврофура)"
+        },
+        "fuel_surcharge_pct": {
+          "label": "Топливная надбавка",
+          "unit": "доля",
+          "default": 0.12,
+          "min": 0.0,
+          "max": 2.0,
+          "impact": "medium",
+          "source": "Индекс цен на ДТ, условия договора"
+        },
+        "route_fees_per_truck": {
+          "label": "Сборы на маршруте (платные дороги, терминалы)",
+          "unit": "KZT/ТС",
+          "default": 28000.0,
+          "min": 0.0,
+          "max": 10000000,
+          "impact": "low",
+          "source": "Тарифы платных дорог, терминалов"
+        }
+      },
+      "exclude_common": [
+        "fx_rate"
+      ]
+    },
+    "it_hardware": {
+      "name": "IT-оборудование",
+      "unit": "шт",
+      "unit_long": "единица оборудования",
+      "example": "Сервер 2U, 2×CPU, 256 GB RAM, 4×1.92 TB SSD",
+      "default_quantity": 20,
+      "discount": {
+        "model": "tiered",
+        "tiers": [
+          [
+            0,
+            0.0
+          ],
+          [
+            10,
+            0.03
+          ],
+          [
+            25,
+            0.06
+          ],
+          [
+            50,
+            0.09
+          ],
+          [
+            100,
+            0.12
+          ]
+        ]
+      },
+      "overrides": {
+        "overhead_rate": 0.04,
+        "target_margin": 0.07,
+        "duty_rate": 0.0
+      },
+      "params": {
+        "list_price_usd": {
+          "label": "Прайс конфигурации (list)",
+          "unit": "USD/шт",
+          "default": 9800.0,
+          "min": 0.0,
+          "max": 10000000,
+          "impact": "high",
+          "source": "Конфигуратор / прайс-лист вендора"
+        },
+        "partner_discount_pct": {
+          "label": "Партнёрская скидка от прайса",
+          "unit": "доля",
+          "default": 0.25,
+          "min": 0.0,
+          "max": 0.95,
+          "impact": "high",
+          "source": "Deal registration, история закупок"
+        },
+        "warranty_pct": {
+          "label": "Гарантия/сервис (доля от железа)",
+          "unit": "доля",
+          "default": 0.08,
+          "min": 0.0,
+          "max": 2.0,
+          "impact": "medium",
+          "source": "Прайс сервисных пакетов вендора"
+        },
+        "insurance_pct": {
+          "label": "Страховка груза (доля от стоимости)",
+          "unit": "доля",
+          "default": 0.004,
+          "min": 0.0,
+          "max": 0.2,
+          "impact": "low",
+          "source": "Тарифы страховщика"
+        },
+        "freight_usd_per_unit": {
+          "label": "Доставка",
+          "unit": "USD/шт",
+          "default": 140.0,
+          "min": 0.0,
+          "max": 100000,
+          "impact": "low",
+          "source": "Ставки экспресс/авиа-перевозчика"
+        }
+      }
+    }
+  }
+}
