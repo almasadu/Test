@@ -13,9 +13,10 @@ import streamlit as st
 
 from src import ai_assistant as ai
 from src import charts
-from src.data_generator import add_dirty_rows, generate_quotes
+from src import cost_breakdown as cb
+from src.data_generator import add_breakdown_gaps, add_dirty_rows, generate_breakdown, generate_quotes
 from src.pricing_engine import (
-    ValidationError, calculate_should_cost, discount_curve, get_param_specs, list_categories, load_params,
+    COMPONENT_LABELS, COMPONENTS, ValidationError, calculate_should_cost, discount_curve, get_param_specs, list_categories, load_params,
     sensitivity,
 )
 from src.quote_analyzer import (
@@ -64,7 +65,10 @@ def show_fig(fig, name: str) -> None:
 # ======================================================================================
 with st.sidebar:
     st.header("Параметры расчёта")
-    category = st.selectbox("Категория закупки", list(CATEGORIES), format_func=CATEGORIES.get)
+    category = st.selectbox(
+        "Категория закупки", list(CATEGORIES),
+        format_func=lambda k: f"{CATEGORIES[k]} — {PARAMS['categories'][k].get('name_ru', '')}".rstrip(" —"),
+    )
     cat_cfg = PARAMS["categories"][category]
     st.caption(f"Пример: {cat_cfg['example']}")
 
@@ -119,9 +123,11 @@ except ValidationError as exc:
     st.error("**Расчёт заблокирован — исправьте входные данные:**\n\n" + "\n".join(f"- {e}" for e in exc.errors))
 
 ai_quotes: tuple | None = None  # (analysis, summary) для ИИ-помощника
+ai_breakdown: pd.DataFrame | None = None  # Cost Breakdown, сравнённый со Should-Cost
 
-tab_sc, tab_quotes, tab_sens, tab_ai, tab_method = st.tabs(
-    ["📊 Should-Cost", "📥 Анализ КП", "🎯 Чувствительность", "🤖 ИИ-помощник", "📘 Методология и требования"]
+tab_sc, tab_bd, tab_quotes, tab_sens, tab_ai, tab_method = st.tabs(
+    ["📊 Should-Cost", "🧾 Cost Breakdown", "📥 Анализ КП", "🎯 Чувствительность", "🤖 ИИ-помощник",
+     "📘 Методология и требования"]
 )
 
 # --------------------------------------------------------------------------------------
@@ -179,6 +185,168 @@ with tab_sc:
                                              result.inputs_used["max_discount"],
                                              stepwise=cat_cfg["discount"]["model"] == "tiered"),
                  f"discount_{category}")
+
+# --------------------------------------------------------------------------------------
+SEVERITY_RU = {"error": "⛔ ошибка", "warning": "⚠️ исправлено", "imputed": "✏️ автозаполнение",
+               "mismatch": "≠ расхождение", "info": "ℹ️ инфо"}
+IMPUTED_BG = "background-color: #fff1c2"
+BD_FIELDS = {"supplier_name": "Поставщик", **COMPONENT_LABELS, "margin_pct": "Маржа, %",
+             "direct_subtotal": "Σ компонентов", "calculated_unit_price": "Цена по формуле",
+             "quoted_unit_price": "Цена КП", "mismatch_pct": "КП vs формула, %", "imputed_fields": "Заполнено авто",
+             "has_imputed_values": "Есть авто"}
+
+with tab_bd:
+    if result is None:
+        st.warning("Сначала исправьте входные данные — без Should-Cost сравнивать разбивку не с чем.")
+    else:
+        st.markdown(
+            "Единая структура **Supplier Cost Breakdown** (за единицу, KZT без НДС): `supplier_name`, "
+            "`raw_material_cost`, `manufacturing_cost`, `logistics_packaging_cost`, `overhead_cost`, "
+            "`margin_pct` (доля `0.12` или `12` / `12%`), `quoted_unit_price`; опционально `quantity`, `comment`."
+        )
+        st.latex(r"\text{direct\_subtotal} = \text{raw} + \text{manufacturing} + \text{logistics\_packaging} "
+                 r"+ \text{overhead}")
+        st.latex(r"\text{calculated\_unit\_price} = \text{direct\_subtotal} \times (1 + \text{margin\_pct})")
+
+        if st.session_state.get("bd_category") != category:
+            st.session_state.pop("breakdown", None)
+            st.session_state["bd_category"] = category
+
+        def on_bd_upload():
+            f = st.session_state.get("bd_uploader")
+            if f is not None:
+                st.session_state["breakdown"] = ("file", f.name, f.getvalue())
+
+        def load_bd_demo():
+            demo = add_breakdown_gaps(generate_breakdown(category, result, n_suppliers=7,
+                                                         seed=int(st.session_state.get("bd_seed", 11))))
+            st.session_state["breakdown"] = ("demo", "Демо-файл с пропусками", demo)
+
+        template = cb.breakdown_template(category, result, PARAMS)
+        b1, b2, b3, b4 = st.columns([4, 2, 4, 1.4])
+        b1.download_button("📄 Скачать шаблон Cost Breakdown", cb.to_file_bytes(template, "csv"),
+                           f"cost_breakdown_template_{category}.csv", "text/csv", width="stretch",
+                           key="bd_template_csv", help="CSV (UTF-8), 2 строки-примера вокруг эталона категории")
+        b2.download_button("Шаблон .xlsx", cb.to_file_bytes(template, "xlsx"),
+                           f"cost_breakdown_template_{category}.xlsx",
+                           "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", width="stretch",
+                           key="bd_template_xlsx", help="Excel с листом-описанием колонок")
+        b3.button("🧪 Загрузить демо-файл с пропусками", type="primary", width="stretch", key="bd_demo",
+                  on_click=load_bd_demo)
+        b4.number_input("seed", value=11, step=1, min_value=0, key="bd_seed", label_visibility="collapsed",
+                        help="seed генератора демо-данных")
+        st.file_uploader("…или загрузите Cost Breakdown поставщиков (CSV / Excel)", type=["csv", "xlsx", "xls"],
+                         key="bd_uploader", on_change=on_bd_upload)
+
+        with st.expander("Настройки валидации и автозаполнения"):
+            s1, s2, s3 = st.columns(3)
+            tolerance = s1.number_input("Допуск «цена КП vs формула», ±%", value=cb.get_tolerance(PARAMS),
+                                        min_value=0.0, step=0.5, key="bd_tol")
+            method = s2.radio("Метод заполнения пропусков", [cb.METHOD_NORMS, cb.METHOD_RECONCILE], key="bd_method",
+                              format_func={cb.METHOD_NORMS: "По нормам категории",
+                                           cb.METHOD_RECONCILE: "Добор до цены КП"}.get,
+                              help="Нормы: пропуск = доля нормы × оценка base cost по известным компонентам. "
+                                   "Добор: пропуски закрывают разницу цена/(1+маржа) − Σизвестных.")
+            bd_reprice = s3.checkbox("Should-Cost под quantity строки", value=False, key="bd_reprice")
+            norms = cb.get_norms(category, PARAMS)
+            st.caption("Коэффициенты автозаполнения (доли direct_subtotal) для категории: "
+                       + " · ".join(f"{COMPONENT_LABELS[c]} {norms[c]:.1%}" for c in COMPONENTS)
+                       + f" · маржа {norms['margin_pct']:.0%}")
+
+        source = st.session_state.get("breakdown")
+        if source is None:
+            st.info("Скачайте шаблон и заполните его, загрузите файл или нажмите «Загрузить демо-файл с пропусками».")
+        else:
+            kind, label, payload = source
+            st.caption(f"Источник: **{label}**")
+            try:
+                if kind == "demo":
+                    bd = cb.process_breakdown(payload, category, PARAMS, tolerance, method)
+                else:
+                    bd = cb.load_breakdown(payload, category, filename=label, params=PARAMS,
+                                           tolerance_pct=tolerance, method=method)
+                rep = bd.report
+
+                st.subheader("Отчёт валидации и автозаполнения")
+                k = st.columns(5)
+                k[0].metric("Строк проверено", rep.rows_total)
+                k[1].metric("Принято / отклонено", f"{rep.rows_valid} / {rep.rows_rejected}")
+                k[2].metric("С автозаполнением", rep.rows_imputed, help="Строк, где заполнено хотя бы одно поле")
+                k[3].metric("Полей заполнено", rep.fields_imputed)
+                k[4].metric("Расхождений формулы", rep.mismatches,
+                            help=f"|цена КП − Σкомпонентов × (1 + маржа)| > {rep.tolerance_pct:g}% расчётной цены")
+                if rep.rows_rejected:
+                    st.error("Отклонены строки: " + "; ".join(
+                        f"№{r.row} «{r.supplier_name}» — {r.reason}" for r in bd.rejected.itertuples()))
+                if rep.mismatches:
+                    st.warning(f"У {rep.mismatches} поставщ. цена КП не сходится с формулой "
+                               "Σкомпонентов × (1 + маржа) — запросите пояснение разницы.")
+                for w in rep.warnings:
+                    st.warning(w)
+                if rep.fields_imputed:
+                    st.info(f"Автоматически заполнено {rep.fields_imputed} полей в {rep.rows_imputed} строках "
+                            "(подсвечены жёлтым). Это оценка по нормам категории — запросите у поставщиков "
+                            "фактические значения.", icon="✏️")
+                r1, r2 = st.columns([3, 2])
+                with r1:
+                    with st.expander(f"Журнал проверок ({len(rep.issues)})", expanded=False):
+                        st.dataframe(rep.issues.assign(severity=rep.issues["severity"].map(SEVERITY_RU)).rename(
+                            columns={"row": "Строка", "supplier": "Поставщик", "field": "Поле",
+                                     "severity": "Тип", "message": "Сообщение"}), hide_index=True, width="stretch")
+                with r2:
+                    if rep.fields_imputed:
+                        st.dataframe(rep.imputed_by_field_df(), hide_index=True, width="stretch")
+
+                compared = cb.compare_to_should_cost(bd.data, result, AnalysisConfig(), reprice_by_quantity=bd_reprice)
+                ai_breakdown = compared
+
+                st.subheader("Данные после валидации и автозаполнения")
+                cols = list(BD_FIELDS)
+                view = compared[cols].copy()
+                view["margin_pct"] = view["margin_pct"] * 100
+                shown = fmt_table(view, {**{c: num for c in [*COMPONENTS, "direct_subtotal", "calculated_unit_price",
+                                                             "quoted_unit_price"]},
+                                         "margin_pct": lambda v: f"{v:.1f}", "mismatch_pct": lambda v: f"{v:+.1f}",
+                                         "has_imputed_values": lambda v: "✏️ да" if v else ""})
+                css = pd.DataFrame("", index=shown.index, columns=shown.columns)
+                for i, flds in compared["imputed_fields"].items():
+                    for fld in filter(None, (x.strip() for x in str(flds).split(","))):
+                        if fld in css.columns:
+                            css.loc[i, fld] = IMPUTED_BG
+                css.loc[compared["formula_mismatch"].to_numpy(), "mismatch_pct"] = "background-color: #fadcdc"
+                shown.columns = css.columns = [BD_FIELDS[c] for c in cols]
+                st.dataframe(shown.style.apply(lambda _: css, axis=None), hide_index=True, width="stretch")
+                st.download_button("Скачать очищенный Cost Breakdown (CSV)", cb.to_file_bytes(compared, "csv"),
+                                   f"cost_breakdown_validated_{category}.csv", "text/csv", key="bd_dl")
+
+                st.subheader("Отклонение от Should-Cost")
+                kp = cb.breakdown_kpis(compared)
+                ref = cb.benchmark_row(result)
+                m = st.columns(4)
+                m[0].metric(f"Should-Cost за {result.unit}", money(result.should_cost_unit))
+                m[1].metric("Медиана: цена КП vs Should-Cost", f"{kp['median_dev_quoted_pct']:+.1f}%")
+                m[2].metric("Медиана: цена по формуле vs Should-Cost", f"{kp['median_dev_calculated_pct']:+.1f}%")
+                m[3].metric(f"Мин. цена КП: {kp['best_supplier']}", money(kp["best_price"]),
+                            f"{kp['best_dev_pct']:+.1f}% к Should-Cost", delta_color="inverse")
+                dev = compared[["supplier_name", "calculated_unit_price", "quoted_unit_price", "should_cost_unit",
+                                "dev_calculated_vs_sc_pct", "dev_quoted_vs_sc_pct", "mismatch_pct", "status"]]
+                dev = dev.sort_values("dev_quoted_vs_sc_pct").rename(columns={
+                    "supplier_name": "Поставщик", "calculated_unit_price": "Цена по формуле",
+                    "quoted_unit_price": "Цена КП", "should_cost_unit": "Should-Cost",
+                    "dev_calculated_vs_sc_pct": "Формула vs SC, %", "dev_quoted_vs_sc_pct": "КП vs SC, %",
+                    "mismatch_pct": "КП vs формула, %", "status": "Статус"})
+                dev = fmt_table(dev, {**{c: num for c in ["Цена по формуле", "Цена КП", "Should-Cost"]},
+                                      **{c: (lambda v: f"{v:+.1f}") for c in ["Формула vs SC, %", "КП vs SC, %",
+                                                                             "КП vs формула, %"]}})
+                st.dataframe(dev.style.map(lambda x: f"background-color: {STATUS_BG.get(x, '')}", subset=["Статус"]),
+                             hide_index=True, width="stretch")
+
+                show_fig(charts.breakdown_structure_chart(compared, ref, unit=result.unit),
+                         f"breakdown_structure_{category}")
+                show_fig(charts.breakdown_deviation_chart(compared), f"breakdown_deviation_{category}")
+                show_fig(charts.component_deviation_heatmap(compared), f"breakdown_heatmap_{category}")
+            except (cb.BreakdownValidationError, ValueError) as exc:
+                st.error(f"Не удалось обработать Cost Breakdown: {exc}")
 
 # --------------------------------------------------------------------------------------
 with tab_quotes:
@@ -308,7 +476,8 @@ with tab_ai:
     if result is None:
         st.warning("Нет результата: см. ошибки валидации выше.")
     else:
-        st.caption("Модель видит текущий расчёт, допущения и КП с вкладки «Анализ КП» и отвечает только по ним. "
+        st.caption("Модель видит текущий расчёт, допущения, Cost Breakdown и КП с других вкладок и отвечает "
+                   "только по ним. "
                    "Запросы идут через OpenRouter; расход — с баланса вашего ключа.")
         api_key = ai.get_api_key(st.secrets)
         if not api_key:
@@ -321,13 +490,15 @@ with tab_ai:
         model = st.selectbox("Модель", list(ai.MODELS), format_func=ai.MODELS.get, key="ai_model")
 
         history: list[dict] = st.session_state.setdefault("ai_chat", [])
-        suppliers = list(ai_quotes[0]["supplier_name"]) if ai_quotes else []
+        suppliers = list(dict.fromkeys(
+            (list(ai_quotes[0]["supplier_name"]) if ai_quotes else [])
+            + (list(ai_breakdown["supplier_name"]) if ai_breakdown is not None else [])))
         b1, b2, b3, b4 = st.columns([1, 1, 1, 1])
         pending = None
         if b1.button(ai.ACTIONS["explain"][0], width="stretch", disabled=not api_key, key="ai_explain"):
             pending = (ai.ACTIONS["explain"][0], ai.action_prompt("explain"))
         if b2.button(ai.ACTIONS["negotiate"][0], width="stretch", disabled=not (api_key and suppliers),
-                     key="ai_negotiate", help=None if suppliers else "Сначала загрузите КП на вкладке «Анализ КП»"):
+                     key="ai_negotiate", help=None if suppliers else "Сначала загрузите КП или Cost Breakdown"):
             pending = (ai.ACTIONS["negotiate"][0], ai.action_prompt("negotiate"))
         supplier = b4.selectbox("Поставщик для письма", suppliers or ["— нет КП —"], key="ai_supplier",
                                 label_visibility="collapsed")
@@ -344,7 +515,8 @@ with tab_ai:
         if pending and api_key:
             display, prompt = pending
             context = ai.build_context(result, *(ai_quotes or (None, None)),
-                                       sens=sensitivity(category, quantity, inputs, params=PARAMS))
+                                       sens=sensitivity(category, quantity, inputs, params=PARAMS),
+                                       breakdown=ai_breakdown)
             with st.chat_message("user"):
                 st.markdown(display)
             with st.chat_message("assistant"):
@@ -369,6 +541,21 @@ with tab_method:
     st.latex(r"\text{Should-Cost}_{unit} = \text{Base Cost}_{unit} \times \text{Volume Factor} \times (1 + \text{Target Margin})")
     st.latex(r"\text{Should-Cost}_{total} = \text{Should-Cost}_{unit} \times Q")
     st.latex(r"\text{pct\_diff} = \frac{p - \text{SC}}{\text{SC}} \times 100,\qquad z = \frac{p - \bar p}{\sigma_p}")
+
+    st.subheader("Supplier Cost Breakdown")
+    st.latex(r"\text{direct\_subtotal} = \text{raw\_material} + \text{manufacturing} + "
+             r"\text{logistics\_packaging} + \text{overhead}")
+    st.latex(r"\text{calculated\_unit\_price} = \text{direct\_subtotal} \times (1 + \text{margin\_pct}),\qquad "
+             r"\text{mismatch} = \left|\frac{\text{quoted} - \text{calculated}}{\text{calculated}}\right| > 2\%")
+    st.latex(r"\widehat{c}_{miss} = s_{miss} \times \frac{\sum c_{known}}{\sum s_{known}}"
+             r"\quad\text{или}\quad s_{miss} \times \frac{\text{quoted}}{1 + m}\ \text{(если компонентов нет)}")
+    st.dataframe(pd.DataFrame([{
+        "Категория": f"{c['name']} — {c.get('name_ru', '')}",
+        **{COMPONENT_LABELS[k]: f"{c['breakdown_norms'][k]:.1%}" for k in COMPONENTS},
+        "Маржа": f"{c['breakdown_norms']['margin_pct']:.0%}",
+    } for c in PARAMS["categories"].values()]), hide_index=True, width="stretch")
+    st.caption("Коэффициенты автозаполнения = доли компонентов в direct_subtotal эталонной модели Should-Cost "
+               "категории при справочных драйверах (docs/assumptions_log.md, A-16).")
 
     st.subheader("Правила оценки КП")
     st.table(pd.DataFrame({

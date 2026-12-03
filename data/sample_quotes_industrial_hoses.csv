@@ -1,0 +1,8 @@
+supplier_name,unit_price,quantity,delivery_days,incoterms,payment_terms_days
+РукавПром,4920.0,600.0,13,FCA,60
+Шланг-Центр,5000.0,300.0,12,EXW,0
+RubberLine,4840.0,600.0,21,FCA,0
+ПромРТИ Караганда,4670.0,600.0,18,DAP,45
+Гидравлика Сервис,4790.0,600.0,18,EXW,0
+FluidTech,4190.0,600.0,16,DAP,0
+HydroFlex KZ,6410.0,600.0,14,EXW,45

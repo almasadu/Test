@@ -306,29 +306,30 @@ function volumeDiscount(q, cfg, maxd) {
   else d = q > cfg.q0 ? cfg.k * Math.log(q / cfg.q0) : 0;
   return Math.min(Math.max(d, 0), cap);
 }
-const r9 = x => Math.round(x * 1e9) / 1e9;
-function trucksNeeded(w, vol, ct, cm) {
-  return Math.max(1, ct > 0 ? Math.ceil(r9(w / ct)) : 1, cm > 0 ? Math.ceil(r9(vol / cm)) : 1);
-}
 const MODELS = {
-  metal(v, q) {
-    const raw = v.base_price_usd * v.fx_rate, prem = raw * v.grade_premium_pct, proc = v.processing_cost_per_t;
-    const oh = v.overhead_rate * (raw + prem + proc), fr = v.distance_km * v.tariff_per_tkm, fix = v.fixed_order_cost / q;
-    const duty = v.duty_rate * (raw + prem + proc + fr);
-    return [["Металл по рынку", B_RAW, raw], ["Надбавка за марку/профиль", B_CONV, prem], ["Переработка", B_CONV, proc],
-      ["Накладные", B_CONV, oh], ["Доставка (т·км)", B_LOG, fr], ["Фикс. расходы на партию", B_LOG, fix], ["Пошлина", B_LOG, duty]];
+  maintenance_equipment(v) {
+    const comp = v.components_usd * v.fx_rate, asm = v.assembly_hours * v.labor_rate_kzt, test = v.testing_cost_kzt;
+    const prod = comp + asm + test, fr = v.freight_usd_per_unit * v.fx_rate;
+    return [["Компоненты (двигатель, насос, рама)", B_RAW, comp], ["Сборка", B_CONV, asm], ["Испытания и сертификация", B_CONV, test],
+      ["Гарантийный резерв", B_CONV, v.warranty_pct * prod], ["Накладные", B_CONV, v.overhead_rate * prod],
+      ["Доставка", B_LOG, fr], ["Упаковка", B_LOG, v.packaging_kzt], ["Пошлина", B_LOG, v.duty_rate * (comp + fr)]];
   },
-  logistics(v) {
-    const n = trucksNeeded(v.cargo_weight_t, v.cargo_volume_m3, v.truck_capacity_t, v.truck_capacity_m3);
-    const lh = n * v.rate_per_km * v.distance_km, fuel = lh * v.fuel_surcharge_pct, oh = v.overhead_rate * (lh + fuel);
-    return [[`Линейная ставка (${n} ТС)`, B_RAW, lh], ["Топливная надбавка", B_CONV, fuel], ["Накладные экспедитора", B_CONV, oh],
-      ["Сборы на маршруте", B_LOG, n * v.route_fees_per_truck], ["Пошлина", B_LOG, v.duty_rate * lh]];
+  industrial_hoses(v) {
+    const y = 1 + v.scrap_rate, L = v.assembly_length_m;
+    const rub = v.compound_kg_per_m * v.rubber_price_kzt_per_kg * y, wire = v.wire_kg_per_m * v.wire_price_kzt_per_kg * y;
+    const fit = 2 * v.fitting_price_kzt / L, proc = v.processing_cost_per_m, crimp = v.crimping_cost_kzt / L;
+    const fr = v.freight_kzt_per_kg * (v.compound_kg_per_m + v.wire_kg_per_m);
+    return [["Резиновая смесь", B_RAW, rub], ["Армирование (проволока)", B_RAW, wire], ["Фитинги", B_RAW, fit],
+      ["Экструзия, оплётка, вулканизация", B_CONV, proc], ["Опрессовка", B_CONV, crimp],
+      ["Накладные", B_CONV, v.overhead_rate * (rub + wire + fit + proc + crimp)], ["Доставка", B_LOG, fr],
+      ["Упаковка", B_LOG, v.packaging_kzt_per_m], ["Пошлина", B_LOG, v.duty_rate * (rub + wire + fit + fr)]];
   },
   it_hardware(v) {
-    const hw = v.list_price_usd * (1 - v.partner_discount_pct) * v.fx_rate, war = hw * v.warranty_pct;
-    const oh = v.overhead_rate * (hw + war), fr = v.freight_usd_per_unit * v.fx_rate, ins = v.insurance_pct * hw;
-    return [["Железо (net от прайса)", B_RAW, hw], ["Гарантия / сервис", B_CONV, war], ["Накладные дистрибьютора", B_CONV, oh],
-      ["Доставка", B_LOG, fr], ["Страховка", B_LOG, ins], ["Пошлина", B_LOG, v.duty_rate * (hw + fr + ins)]];
+    const hw = v.list_price_usd * (1 - v.partner_discount_pct) * v.fx_rate, cfg = v.config_cost_usd * v.fx_rate, war = hw * v.warranty_pct;
+    const oh = v.overhead_rate * (hw + cfg + war), fr = v.freight_usd_per_unit * v.fx_rate, ins = v.insurance_pct * hw;
+    return [["Железо (net от прайса)", B_RAW, hw], ["Конфигурация и сборка (CTO)", B_CONV, cfg], ["Гарантия / сервис", B_CONV, war],
+      ["Накладные дистрибьютора", B_CONV, oh], ["Доставка", B_LOG, fr], ["Страховка", B_LOG, ins],
+      ["Пошлина", B_LOG, v.duty_rate * (hw + fr + ins)]];
   },
 };
 
@@ -473,13 +474,13 @@ function savings(rows, Q, sc) {
 
 /* ---------- генератор демо-КП (порт src/data_generator.py) ---------- */
 const SUPPLIERS = {
-  metal: ["СтальИнвест", "KazMetal Trade", "Евразия Прокат", "Арматура-Центр", "МеталлСнаб KZ", "Uralsteel Supply", "Темір Сервис", "ПромМеталл Астана"],
-  logistics: ["Жол Транс", "Steppe Logistics", "КазТрансЭкспедиция", "Silk Way Cargo", "Asia Freight KZ", "Тұран Логистик", "Express Line", "Global Route"],
+  maintenance_equipment: ["ТехРемСервис", "PumpService KZ", "Индустриал Механик", "Агрегат-Центр", "Maintenance Pro", "Сарыарка Машинери", "МехСнаб Астана", "EquipTech Asia"],
+  industrial_hoses: ["РукавПром", "HydroFlex KZ", "Шланг-Центр", "Гидравлика Сервис", "RubberLine", "ПромРТИ Караганда", "FluidTech", "Евразия РВД"],
   it_hardware: ["TechDistribution", "Astana IT Solutions", "Server Pro KZ", "Digital Systems", "NetPoint", "Integra Group", "CloudHard", "Систем Интегратор"],
 };
-const DAYS = { metal: [7, 30], logistics: [1, 5], it_hardware: [14, 60] };
-const INCO = { metal: ["DAP", "FCA", "CPT", "DAP"], logistics: ["n/a"], it_hardware: ["DDP", "DAP", "CIP"] };
-const ROUND = { metal: 100, logistics: 500, it_hardware: 1000 };
+const DAYS = { maintenance_equipment: [21, 75], industrial_hoses: [3, 21], it_hardware: [14, 60] };
+const INCO = { maintenance_equipment: ["DAP", "FCA", "CPT", "DDP"], industrial_hoses: ["DAP", "FCA", "EXW"], it_hardware: ["DDP", "DAP", "CIP"] };
+const ROUND = { maintenance_equipment: 1000, industrial_hoses: 10, it_hardware: 1000 };
 function rng(seed) {
   let a = (seed >>> 0) || 1;
   const u = () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
@@ -512,7 +513,7 @@ const toTable = rows => ({ headers: ["supplier_name", "unit_price", "quantity", 
 
 /* ---------- состояние ---------- */
 const state = {
-  cat: "metal", tab: "should-cost",
+  cat: "maintenance_equipment", tab: "should-cost",
   inputs: Object.fromEntries(Object.keys(CATS).map(c => [c, { quantity: String(CATS[c].default_quantity) }])),
   quotes: {}, seed: 42, vatInWf: false, wfTotal: false, delta: 0.10, reprice: true,
   cfg: { lower: -5, upper: 8, review: 20, z: 2, coc: 0.16 },
@@ -862,22 +863,27 @@ function renderSensitivity(r) {
 function renderMethodology() {
   const c = CATS[state.cat], sp = specs(state.cat);
   const model = {
-    metal: `Металл по рынку      = base_price_usd × fx_rate                         [Raw]
-Надбавка за марку     = Металл × grade_premium_pct                      [Conversion]
-Переработка           = processing_cost_per_t                           [Conversion]
-Накладные             = overhead_rate × (Металл + надбавка + переработка)[Conversion]
-Доставка              = distance_km × tariff_per_tkm                     [Logistics]
-Фикс. на партию       = fixed_order_cost / Q                             [Logistics]
-Пошлина               = duty_rate × (товар + доставка), база CIF         [Duties]`,
-    logistics: `ТС на отправку        = max(1, ⌈вес / грузоподъёмность⌉, ⌈объём / вместимость⌉)
-Линейная ставка       = ТС × rate_per_km × distance_km                   [Raw]
-Топливная надбавка    = линейная × fuel_surcharge_pct                    [Conversion]
-Накладные             = overhead_rate × (линейная + топливо)             [Conversion]
-Сборы на маршруте     = ТС × route_fees_per_truck                        [Logistics]
-Пошлина               = duty_rate × линейная                             [Duties]`,
+    maintenance_equipment: `Компоненты            = components_usd × fx_rate                         [Raw]
+Сборка                = assembly_hours × labor_rate_kzt                  [Conversion]
+Испытания             = testing_cost_kzt                                 [Conversion]
+Гарантийный резерв    = warranty_pct × (компоненты + сборка + испытания)[Conversion]
+Накладные             = overhead_rate × (компоненты + сборка + испытания)[Conversion]
+Доставка              = freight_usd_per_unit × fx_rate                   [Logistics]
+Упаковка              = packaging_kzt                                    [Logistics]
+Пошлина               = duty_rate × (компоненты + доставка), база CIF    [Duties]`,
+    industrial_hoses: `Резиновая смесь       = compound_kg_per_m × rubber_price × (1 + scrap)   [Raw]
+Армирование           = wire_kg_per_m × wire_price × (1 + scrap)         [Raw]
+Фитинги               = 2 × fitting_price / assembly_length_m            [Raw]
+Экструзия/оплётка     = processing_cost_per_m                            [Conversion]
+Опрессовка            = crimping_cost / assembly_length_m                [Conversion]
+Накладные             = overhead_rate × (материалы + производство)       [Conversion]
+Доставка              = freight_kzt_per_kg × (смесь + проволока, кг/м)   [Logistics]
+Упаковка              = packaging_kzt_per_m                              [Logistics]
+Пошлина               = duty_rate × (материалы + доставка)               [Duties]`,
     it_hardware: `Железо (net)          = list_price_usd × (1 − partner_discount) × fx_rate [Raw]
+Конфигурация (CTO)    = config_cost_usd × fx_rate                        [Conversion]
 Гарантия / сервис     = Железо × warranty_pct                            [Conversion]
-Накладные             = overhead_rate × (Железо + гарантия)              [Conversion]
+Накладные             = overhead_rate × (Железо + CTO + гарантия)        [Conversion]
 Доставка              = freight_usd_per_unit × fx_rate                   [Logistics]
 Страховка             = insurance_pct × Железо                           [Logistics]
 Пошлина               = duty_rate × (Железо + доставка + страховка), CIF [Duties]`,

@@ -30,16 +30,16 @@ class FakeResp:
 
 @pytest.fixture
 def ctx():
-    r = calculate_should_cost("metal", 120)
-    a = analyze_quotes(generate_quotes("metal", r.should_cost_unit, 120), r.should_cost_unit)
-    return r, a, savings_summary(a, 120, r.should_cost_unit), sensitivity("metal", 120)
+    r = calculate_should_cost("maintenance_equipment", 12)
+    a = analyze_quotes(generate_quotes("maintenance_equipment", r.should_cost_unit, 12), r.should_cost_unit)
+    return r, a, savings_summary(a, 12, r.should_cost_unit), sensitivity("maintenance_equipment", 12)
 
 
 def test_context_contains_key_facts(ctx):
     r, a, s, sens = ctx
     text = ai.build_context(r, a, s, sens)
-    assert "Металлопрокат" in text and "365 455" in text
-    assert "Допущения (proxy" in text and "Рыночная цена" in text
+    assert "Maintenance Equipment" in text and "1 760 496" in text
+    assert "Допущения (proxy" in text and "Базовые компоненты" in text
     assert all(name in text for name in a["supplier_name"])
     assert "Чувствительность" in text and "Экономия" in text
 

@@ -254,7 +254,7 @@ code { font-family: var(--f-mono); font-size: 12.5px; background: var(--surface-
 
 <script>
 "use strict";
-const P = {"_meta":{"version":"1.0","calc_currency":"KZT","price_basis":"Цены сравниваются без НДС (net). НДС показывается справочно.","updated":"2026-11-28","note":"Все значения default — прокси для демо, а не рыночные котировки. Перед использованием заменить на данные из ERP / прайс-листов / биржевых индексов."},"common":{"fx_rate":{"label":"Курс USD→KZT","unit":"KZT/USD","default":520.0,"min":0.0001,"max":5000,"impact":"high","source":"Нацбанк РК, официальный курс на дату расчёта"},"duty_rate":{"label":"Таможенная пошлина","unit":"доля","default":0.0,"min":0.0,"max":1.0,"impact":"medium","source":"ЕТТ ЕАЭС по коду ТН ВЭД"},"vat_rate":{"label":"НДС","unit":"доля","default":0.16,"min":0.0,"max":0.5,"impact":"low","source":"Налоговый кодекс РК (ставка 2026)"},"overhead_rate":{"label":"Накладные расходы поставщика","unit":"доля","default":0.05,"min":0.0,"max":1.0,"impact":"medium","source":"Бенчмарк SG&A по отрасли / финотчётность поставщиков"},"target_margin":{"label":"Целевая маржа поставщика","unit":"доля","default":0.08,"min":0.0,"max":1.0,"impact":"high","source":"Бенчмарк EBIT-маржи отрасли"},"max_discount":{"label":"Потолок скидки за объём","unit":"доля","default":0.15,"min":0.0,"max":0.5,"impact":"medium","source":"Политика категории (BRD BR-06)"}},"categories":{"metal":{"name":"Металлопрокат","unit":"т","unit_long":"тонна","example":"Арматура А500С Ø12, доставка ЖД до склада в РК","default_quantity":120,"discount":{"model":"tiered","tiers":[[0,0.0],[50,0.02],[200,0.05],[500,0.08],[1000,0.12]]},"overrides":{"overhead_rate":0.05,"target_margin":0.08,"duty_rate":0.0},"params":{"base_price_usd":{"label":"Рыночная цена","unit":"USD/т","default":560.0,"min":0.0,"max":10000,"impact":"high","source":"Биржевой индекс (LME/Metal Expert), прайс меткомбината"},"grade_premium_pct":{"label":"Надбавка за марку/профиль","unit":"доля","default":0.04,"min":0.0,"max":1.0,"impact":"medium","source":"Прайс-лист производителя, экстры за марку стали"},"processing_cost_per_t":{"label":"Переработка (резка/гибка)","unit":"KZT/т","default":12000.0,"min":0.0,"max":1000000,"impact":"low","source":"Прайс металлобазы / сервисного центра"},"distance_km":{"label":"Расстояние доставки","unit":"км","default":1200.0,"min":0.0,"max":20000,"impact":"medium","source":"Маршрут ЖД (Тарифное руководство), карта"},"tariff_per_tkm":{"label":"Тариф перевозки","unit":"KZT/(т·км)","default":11.0,"min":0.0,"max":1000,"impact":"medium","source":"Тарифы КТЖ / экспедитора"},"fixed_order_cost":{"label":"Фикс. расходы на партию (погрузка, документы)","unit":"KZT/партия","default":180000.0,"min":0.0,"max":100000000,"impact":"low","source":"Счета экспедитора за прошлые поставки"}}},"logistics":{"name":"Авто/ЖД логистика","unit":"рейс","unit_long":"рейс (отправка)","example":"Автоперевозка FTL Алматы → Астана, 20 т / 82 м³","default_quantity":24,"discount":{"model":"log","k":0.03,"q0":5},"overrides":{"overhead_rate":0.07,"target_margin":0.1,"duty_rate":0.0},"params":{"rate_per_km":{"label":"Базовая ставка на 1 ТС","unit":"KZT/км","default":420.0,"min":0.0,"max":100000,"impact":"high","source":"Тарифы перевозчиков, биржи грузов (ATI и аналоги)"},"distance_km":{"label":"Расстояние маршрута","unit":"км","default":1250.0,"min":0.0,"max":20000,"impact":"high","source":"Маршрутизатор / карта"},"cargo_weight_t":{"label":"Вес груза на отправку","unit":"т","default":18.0,"min":0.0,"max":10000,"impact":"medium","source":"Спецификация отгрузки / ERP"},"cargo_volume_m3":{"label":"Объём груза на отправку","unit":"м³","default":60.0,"min":0.0,"max":100000,"impact":"medium","source":"Спецификация отгрузки / ERP"},"truck_capacity_t":{"label":"Грузоподъёмность ТС","unit":"т","default":20.0,"min":0.001,"max":1000,"impact":"medium","source":"Тип ТС (еврофура)"},"truck_capacity_m3":{"label":"Вместимость ТС","unit":"м³","default":82.0,"min":0.001,"max":10000,"impact":"medium","source":"Тип ТС (еврофура)"},"fuel_surcharge_pct":{"label":"Топливная надбавка","unit":"доля","default":0.12,"min":0.0,"max":2.0,"impact":"medium","source":"Индекс цен на ДТ, условия договора"},"route_fees_per_truck":{"label":"Сборы на маршруте (платные дороги, терминалы)","unit":"KZT/ТС","default":28000.0,"min":0.0,"max":10000000,"impact":"low","source":"Тарифы платных дорог, терминалов"}},"exclude_common":["fx_rate"]},"it_hardware":{"name":"IT-оборудование","unit":"шт","unit_long":"единица оборудования","example":"Сервер 2U, 2×CPU, 256 GB RAM, 4×1.92 TB SSD","default_quantity":20,"discount":{"model":"tiered","tiers":[[0,0.0],[10,0.03],[25,0.06],[50,0.09],[100,0.12]]},"overrides":{"overhead_rate":0.04,"target_margin":0.07,"duty_rate":0.0},"params":{"list_price_usd":{"label":"Прайс конфигурации (list)","unit":"USD/шт","default":9800.0,"min":0.0,"max":10000000,"impact":"high","source":"Конфигуратор / прайс-лист вендора"},"partner_discount_pct":{"label":"Партнёрская скидка от прайса","unit":"доля","default":0.25,"min":0.0,"max":0.95,"impact":"high","source":"Deal registration, история закупок"},"warranty_pct":{"label":"Гарантия/сервис (доля от железа)","unit":"доля","default":0.08,"min":0.0,"max":2.0,"impact":"medium","source":"Прайс сервисных пакетов вендора"},"insurance_pct":{"label":"Страховка груза (доля от стоимости)","unit":"доля","default":0.004,"min":0.0,"max":0.2,"impact":"low","source":"Тарифы страховщика"},"freight_usd_per_unit":{"label":"Доставка","unit":"USD/шт","default":140.0,"min":0.0,"max":100000,"impact":"low","source":"Ставки экспресс/авиа-перевозчика"}}}}};
+const P = {"_meta":{"version":"2.0","calc_currency":"KZT","price_basis":"Цены сравниваются без НДС (net). НДС показывается справочно.","updated":"2026-12-03","note":"Все значения default — прокси для демо, а не рыночные котировки. Перед использованием заменить на данные из ERP / прайс-листов / биржевых индексов.","breakdown_columns":["raw_material_cost","manufacturing_cost","logistics_packaging_cost","overhead_cost","margin_pct"]},"common":{"fx_rate":{"label":"Курс USD→KZT","unit":"KZT/USD","default":520.0,"min":0.0001,"max":5000,"impact":"high","source":"Нацбанк РК, официальный курс на дату расчёта"},"duty_rate":{"label":"Таможенная пошлина","unit":"доля","default":0.0,"min":0.0,"max":1.0,"impact":"medium","source":"ЕТТ ЕАЭС по коду ТН ВЭД"},"vat_rate":{"label":"НДС","unit":"доля","default":0.16,"min":0.0,"max":0.5,"impact":"low","source":"Налоговый кодекс РК (ставка 2026)"},"overhead_rate":{"label":"Накладные расходы поставщика","unit":"доля","default":0.05,"min":0.0,"max":1.0,"impact":"medium","source":"Бенчмарк SG&A по отрасли / финотчётность поставщиков"},"target_margin":{"label":"Целевая маржа поставщика","unit":"доля","default":0.08,"min":0.0,"max":1.0,"impact":"high","source":"Бенчмарк EBIT-маржи отрасли"},"max_discount":{"label":"Потолок скидки за объём","unit":"доля","default":0.15,"min":0.0,"max":0.5,"impact":"medium","source":"Политика категории (BRD BR-06)"}},"categories":{"maintenance_equipment":{"name":"Maintenance Equipment","name_ru":"Оборудование для ТОиР","unit":"шт","unit_long":"единица оборудования","example":"Насосный агрегат 15 кВт на раме с муфтой и КИП для ремонтных служб","default_quantity":12,"discount":{"model":"tiered","tiers":[[0,0.0],[5,0.02],[20,0.05],[50,0.08],[100,0.1]]},"overrides":{"overhead_rate":0.08,"target_margin":0.12,"duty_rate":0.05},"params":{"components_usd":{"label":"Базовые компоненты (двигатель, насос, рама)","unit":"USD/шт","default":2400.0,"min":0.0,"max":10000000,"impact":"high","source":"Прайсы производителей компонентов, спецификация"},"assembly_hours":{"label":"Трудоёмкость сборки","unit":"ч/шт","default":8.0,"min":0.0,"max":10000,"impact":"medium","source":"Нормы времени, технологическая карта"},"labor_rate_kzt":{"label":"Ставка труда с начислениями","unit":"KZT/ч","default":6000.0,"min":0.0,"max":1000000,"impact":"medium","source":"Статистика зарплат отрасли (БНС РК)"},"testing_cost_kzt":{"label":"Испытания и сертификация","unit":"KZT/шт","default":35000.0,"min":0.0,"max":100000000,"impact":"low","source":"Тарифы испытательной лаборатории"},"freight_usd_per_unit":{"label":"Доставка","unit":"USD/шт","default":90.0,"min":0.0,"max":1000000,"impact":"low","source":"Ставки экспедитора"},"packaging_kzt":{"label":"Упаковка (обрешётка, консервация)","unit":"KZT/шт","default":15000.0,"min":0.0,"max":10000000,"impact":"low","source":"Счета поставщиков тары"},"warranty_pct":{"label":"Гарантийный резерв (доля от себестоимости)","unit":"доля","default":0.03,"min":0.0,"max":1.0,"impact":"low","source":"Статистика гарантийных случаев"}},"breakdown_norms":{"raw_material_cost":0.778,"manufacturing_cost":0.052,"logistics_packaging_cost":0.079,"overhead_cost":0.091,"margin_pct":0.12}},"industrial_hoses":{"name":"Industrial Rubber Hoses","name_ru":"Промышленные резиновые рукава","unit":"м","unit_long":"погонный метр рукава в сборе","example":"Рукав РВД 2SN DN25 (две стальные оплётки), сборки по 5 м с опрессованными фитингами","default_quantity":600,"discount":{"model":"tiered","tiers":[[0,0.0],[200,0.02],[500,0.04],[1000,0.07],[3000,0.1]]},"overrides":{"overhead_rate":0.07,"target_margin":0.12,"duty_rate":0.0},"exclude_common":["fx_rate"],"params":{"compound_kg_per_m":{"label":"Расход резиновой смеси","unit":"кг/м","default":0.9,"min":0.0,"max":100,"impact":"medium","source":"Техкарта / масса рукава по каталогу"},"rubber_price_kzt_per_kg":{"label":"Цена резиновой смеси","unit":"KZT/кг","default":1500.0,"min":0.0,"max":1000000,"impact":"high","source":"Индексы цен на каучук, прайс смесителя"},"wire_kg_per_m":{"label":"Расход стальной проволоки (армирование)","unit":"кг/м","default":0.45,"min":0.0,"max":100,"impact":"medium","source":"Конструкция рукава (число оплёток)"},"wire_price_kzt_per_kg":{"label":"Цена латунированной проволоки","unit":"KZT/кг","default":900.0,"min":0.0,"max":1000000,"impact":"medium","source":"Прайс металлокорда"},"fitting_price_kzt":{"label":"Фитинг (1 шт)","unit":"KZT/шт","default":2500.0,"min":0.0,"max":10000000,"impact":"medium","source":"Прайс производителя фитингов"},"assembly_length_m":{"label":"Длина рукава в сборе","unit":"м","default":5.0,"min":0.1,"max":1000,"impact":"medium","source":"Спецификация заказа"},"processing_cost_per_m":{"label":"Экструзия, оплётка, вулканизация","unit":"KZT/м","default":700.0,"min":0.0,"max":1000000,"impact":"medium","source":"Бенчмарк конверсионных затрат"},"crimping_cost_kzt":{"label":"Опрессовка (на сборку)","unit":"KZT/сборка","default":1500.0,"min":0.0,"max":1000000,"impact":"low","source":"Прайс сервисного центра РВД"},"scrap_rate":{"label":"Технологические потери (брак)","unit":"доля","default":0.04,"min":0.0,"max":0.5,"impact":"low","source":"Статистика выхода годного"},"freight_kzt_per_kg":{"label":"Доставка","unit":"KZT/кг","default":120.0,"min":0.0,"max":100000,"impact":"low","source":"Тарифы перевозчика"},"packaging_kzt_per_m":{"label":"Упаковка (бухты, плёнка)","unit":"KZT/м","default":60.0,"min":0.0,"max":100000,"impact":"low","source":"Счета поставщиков тары"}},"breakdown_norms":{"raw_material_cost":0.655,"manufacturing_cost":0.232,"logistics_packaging_cost":0.051,"overhead_cost":0.062,"margin_pct":0.12}},"it_hardware":{"name":"IT Equipment","unit":"шт","unit_long":"единица оборудования","example":"Сервер 2U, 2×CPU, 256 GB RAM, 4×1.92 TB SSD, конфигурация под заказ (CTO)","default_quantity":20,"discount":{"model":"tiered","tiers":[[0,0.0],[10,0.03],[25,0.06],[50,0.09],[100,0.12]]},"overrides":{"overhead_rate":0.04,"target_margin":0.07,"duty_rate":0.0},"params":{"list_price_usd":{"label":"Прайс конфигурации (list)","unit":"USD/шт","default":9800.0,"min":0.0,"max":10000000,"impact":"high","source":"Конфигуратор / прайс-лист вендора"},"partner_discount_pct":{"label":"Партнёрская скидка от прайса","unit":"доля","default":0.25,"min":0.0,"max":0.95,"impact":"high","source":"Deal registration, история закупок"},"config_cost_usd":{"label":"Конфигурация и сборка (CTO)","unit":"USD/шт","default":80.0,"min":0.0,"max":100000,"impact":"low","source":"Прайс услуг интегратора / дистрибьютора"},"warranty_pct":{"label":"Гарантия / сервис (доля от железа)","unit":"доля","default":0.08,"min":0.0,"max":2.0,"impact":"medium","source":"Прайс сервисных пакетов вендора"},"insurance_pct":{"label":"Страховка груза (доля от стоимости)","unit":"доля","default":0.004,"min":0.0,"max":0.2,"impact":"low","source":"Тарифы страховщика"},"freight_usd_per_unit":{"label":"Доставка","unit":"USD/шт","default":140.0,"min":0.0,"max":100000,"impact":"low","source":"Ставки экспресс/авиа-перевозчика"}},"name_ru":"IT-оборудование","breakdown_norms":{"raw_material_cost":0.864,"manufacturing_cost":0.009,"logistics_packaging_cost":0.02,"overhead_cost":0.107,"margin_pct":0.07}}},"breakdown":{"tolerance_pct":2.0,"note":"Нормы структуры затрат (доли direct_subtotal) и маржа по умолчанию — для автозаполнения пропусков в Cost Breakdown поставщика. Ориентиры, откалиброваны по эталонной модели категории."}};
 const CATS = P.categories;
 const HARD_MAX_DISCOUNT = 0.5;
 const B_RAW = "Raw / Component", B_CONV = "Conversion / Processing", B_LOG = "Logistics & Duties";
@@ -314,29 +314,30 @@ function volumeDiscount(q, cfg, maxd) {
   else d = q > cfg.q0 ? cfg.k * Math.log(q / cfg.q0) : 0;
   return Math.min(Math.max(d, 0), cap);
 }
-const r9 = x => Math.round(x * 1e9) / 1e9;
-function trucksNeeded(w, vol, ct, cm) {
-  return Math.max(1, ct > 0 ? Math.ceil(r9(w / ct)) : 1, cm > 0 ? Math.ceil(r9(vol / cm)) : 1);
-}
 const MODELS = {
-  metal(v, q) {
-    const raw = v.base_price_usd * v.fx_rate, prem = raw * v.grade_premium_pct, proc = v.processing_cost_per_t;
-    const oh = v.overhead_rate * (raw + prem + proc), fr = v.distance_km * v.tariff_per_tkm, fix = v.fixed_order_cost / q;
-    const duty = v.duty_rate * (raw + prem + proc + fr);
-    return [["Металл по рынку", B_RAW, raw], ["Надбавка за марку/профиль", B_CONV, prem], ["Переработка", B_CONV, proc],
-      ["Накладные", B_CONV, oh], ["Доставка (т·км)", B_LOG, fr], ["Фикс. расходы на партию", B_LOG, fix], ["Пошлина", B_LOG, duty]];
+  maintenance_equipment(v) {
+    const comp = v.components_usd * v.fx_rate, asm = v.assembly_hours * v.labor_rate_kzt, test = v.testing_cost_kzt;
+    const prod = comp + asm + test, fr = v.freight_usd_per_unit * v.fx_rate;
+    return [["Компоненты (двигатель, насос, рама)", B_RAW, comp], ["Сборка", B_CONV, asm], ["Испытания и сертификация", B_CONV, test],
+      ["Гарантийный резерв", B_CONV, v.warranty_pct * prod], ["Накладные", B_CONV, v.overhead_rate * prod],
+      ["Доставка", B_LOG, fr], ["Упаковка", B_LOG, v.packaging_kzt], ["Пошлина", B_LOG, v.duty_rate * (comp + fr)]];
   },
-  logistics(v) {
-    const n = trucksNeeded(v.cargo_weight_t, v.cargo_volume_m3, v.truck_capacity_t, v.truck_capacity_m3);
-    const lh = n * v.rate_per_km * v.distance_km, fuel = lh * v.fuel_surcharge_pct, oh = v.overhead_rate * (lh + fuel);
-    return [[`Линейная ставка (${n} ТС)`, B_RAW, lh], ["Топливная надбавка", B_CONV, fuel], ["Накладные экспедитора", B_CONV, oh],
-      ["Сборы на маршруте", B_LOG, n * v.route_fees_per_truck], ["Пошлина", B_LOG, v.duty_rate * lh]];
+  industrial_hoses(v) {
+    const y = 1 + v.scrap_rate, L = v.assembly_length_m;
+    const rub = v.compound_kg_per_m * v.rubber_price_kzt_per_kg * y, wire = v.wire_kg_per_m * v.wire_price_kzt_per_kg * y;
+    const fit = 2 * v.fitting_price_kzt / L, proc = v.processing_cost_per_m, crimp = v.crimping_cost_kzt / L;
+    const fr = v.freight_kzt_per_kg * (v.compound_kg_per_m + v.wire_kg_per_m);
+    return [["Резиновая смесь", B_RAW, rub], ["Армирование (проволока)", B_RAW, wire], ["Фитинги", B_RAW, fit],
+      ["Экструзия, оплётка, вулканизация", B_CONV, proc], ["Опрессовка", B_CONV, crimp],
+      ["Накладные", B_CONV, v.overhead_rate * (rub + wire + fit + proc + crimp)], ["Доставка", B_LOG, fr],
+      ["Упаковка", B_LOG, v.packaging_kzt_per_m], ["Пошлина", B_LOG, v.duty_rate * (rub + wire + fit + fr)]];
   },
   it_hardware(v) {
-    const hw = v.list_price_usd * (1 - v.partner_discount_pct) * v.fx_rate, war = hw * v.warranty_pct;
-    const oh = v.overhead_rate * (hw + war), fr = v.freight_usd_per_unit * v.fx_rate, ins = v.insurance_pct * hw;
-    return [["Железо (net от прайса)", B_RAW, hw], ["Гарантия / сервис", B_CONV, war], ["Накладные дистрибьютора", B_CONV, oh],
-      ["Доставка", B_LOG, fr], ["Страховка", B_LOG, ins], ["Пошлина", B_LOG, v.duty_rate * (hw + fr + ins)]];
+    const hw = v.list_price_usd * (1 - v.partner_discount_pct) * v.fx_rate, cfg = v.config_cost_usd * v.fx_rate, war = hw * v.warranty_pct;
+    const oh = v.overhead_rate * (hw + cfg + war), fr = v.freight_usd_per_unit * v.fx_rate, ins = v.insurance_pct * hw;
+    return [["Железо (net от прайса)", B_RAW, hw], ["Конфигурация и сборка (CTO)", B_CONV, cfg], ["Гарантия / сервис", B_CONV, war],
+      ["Накладные дистрибьютора", B_CONV, oh], ["Доставка", B_LOG, fr], ["Страховка", B_LOG, ins],
+      ["Пошлина", B_LOG, v.duty_rate * (hw + fr + ins)]];
   },
 };
 
@@ -481,13 +482,13 @@ function savings(rows, Q, sc) {
 
 /* ---------- генератор демо-КП (порт src/data_generator.py) ---------- */
 const SUPPLIERS = {
-  metal: ["СтальИнвест", "KazMetal Trade", "Евразия Прокат", "Арматура-Центр", "МеталлСнаб KZ", "Uralsteel Supply", "Темір Сервис", "ПромМеталл Астана"],
-  logistics: ["Жол Транс", "Steppe Logistics", "КазТрансЭкспедиция", "Silk Way Cargo", "Asia Freight KZ", "Тұран Логистик", "Express Line", "Global Route"],
+  maintenance_equipment: ["ТехРемСервис", "PumpService KZ", "Индустриал Механик", "Агрегат-Центр", "Maintenance Pro", "Сарыарка Машинери", "МехСнаб Астана", "EquipTech Asia"],
+  industrial_hoses: ["РукавПром", "HydroFlex KZ", "Шланг-Центр", "Гидравлика Сервис", "RubberLine", "ПромРТИ Караганда", "FluidTech", "Евразия РВД"],
   it_hardware: ["TechDistribution", "Astana IT Solutions", "Server Pro KZ", "Digital Systems", "NetPoint", "Integra Group", "CloudHard", "Систем Интегратор"],
 };
-const DAYS = { metal: [7, 30], logistics: [1, 5], it_hardware: [14, 60] };
-const INCO = { metal: ["DAP", "FCA", "CPT", "DAP"], logistics: ["n/a"], it_hardware: ["DDP", "DAP", "CIP"] };
-const ROUND = { metal: 100, logistics: 500, it_hardware: 1000 };
+const DAYS = { maintenance_equipment: [21, 75], industrial_hoses: [3, 21], it_hardware: [14, 60] };
+const INCO = { maintenance_equipment: ["DAP", "FCA", "CPT", "DDP"], industrial_hoses: ["DAP", "FCA", "EXW"], it_hardware: ["DDP", "DAP", "CIP"] };
+const ROUND = { maintenance_equipment: 1000, industrial_hoses: 10, it_hardware: 1000 };
 function rng(seed) {
   let a = (seed >>> 0) || 1;
   const u = () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
@@ -520,7 +521,7 @@ const toTable = rows => ({ headers: ["supplier_name", "unit_price", "quantity", 
 
 /* ---------- состояние ---------- */
 const state = {
-  cat: "metal", tab: "should-cost",
+  cat: "maintenance_equipment", tab: "should-cost",
   inputs: Object.fromEntries(Object.keys(CATS).map(c => [c, { quantity: String(CATS[c].default_quantity) }])),
   quotes: {}, seed: 42, vatInWf: false, wfTotal: false, delta: 0.10, reprice: true,
   cfg: { lower: -5, upper: 8, review: 20, z: 2, coc: 0.16 },
@@ -870,22 +871,27 @@ function renderSensitivity(r) {
 function renderMethodology() {
   const c = CATS[state.cat], sp = specs(state.cat);
   const model = {
-    metal: `Металл по рынку      = base_price_usd × fx_rate                         [Raw]
-Надбавка за марку     = Металл × grade_premium_pct                      [Conversion]
-Переработка           = processing_cost_per_t                           [Conversion]
-Накладные             = overhead_rate × (Металл + надбавка + переработка)[Conversion]
-Доставка              = distance_km × tariff_per_tkm                     [Logistics]
-Фикс. на партию       = fixed_order_cost / Q                             [Logistics]
-Пошлина               = duty_rate × (товар + доставка), база CIF         [Duties]`,
-    logistics: `ТС на отправку        = max(1, ⌈вес / грузоподъёмность⌉, ⌈объём / вместимость⌉)
-Линейная ставка       = ТС × rate_per_km × distance_km                   [Raw]
-Топливная надбавка    = линейная × fuel_surcharge_pct                    [Conversion]
-Накладные             = overhead_rate × (линейная + топливо)             [Conversion]
-Сборы на маршруте     = ТС × route_fees_per_truck                        [Logistics]
-Пошлина               = duty_rate × линейная                             [Duties]`,
+    maintenance_equipment: `Компоненты            = components_usd × fx_rate                         [Raw]
+Сборка                = assembly_hours × labor_rate_kzt                  [Conversion]
+Испытания             = testing_cost_kzt                                 [Conversion]
+Гарантийный резерв    = warranty_pct × (компоненты + сборка + испытания)[Conversion]
+Накладные             = overhead_rate × (компоненты + сборка + испытания)[Conversion]
+Доставка              = freight_usd_per_unit × fx_rate                   [Logistics]
+Упаковка              = packaging_kzt                                    [Logistics]
+Пошлина               = duty_rate × (компоненты + доставка), база CIF    [Duties]`,
+    industrial_hoses: `Резиновая смесь       = compound_kg_per_m × rubber_price × (1 + scrap)   [Raw]
+Армирование           = wire_kg_per_m × wire_price × (1 + scrap)         [Raw]
+Фитинги               = 2 × fitting_price / assembly_length_m            [Raw]
+Экструзия/оплётка     = processing_cost_per_m                            [Conversion]
+Опрессовка            = crimping_cost / assembly_length_m                [Conversion]
+Накладные             = overhead_rate × (материалы + производство)       [Conversion]
+Доставка              = freight_kzt_per_kg × (смесь + проволока, кг/м)   [Logistics]
+Упаковка              = packaging_kzt_per_m                              [Logistics]
+Пошлина               = duty_rate × (материалы + доставка)               [Duties]`,
     it_hardware: `Железо (net)          = list_price_usd × (1 − partner_discount) × fx_rate [Raw]
+Конфигурация (CTO)    = config_cost_usd × fx_rate                        [Conversion]
 Гарантия / сервис     = Железо × warranty_pct                            [Conversion]
-Накладные             = overhead_rate × (Железо + гарантия)              [Conversion]
+Накладные             = overhead_rate × (Железо + CTO + гарантия)        [Conversion]
 Доставка              = freight_usd_per_unit × fx_rate                   [Logistics]
 Страховка             = insurance_pct × Железо                           [Logistics]
 Пошлина               = duty_rate × (Железо + доставка + страховка), CIF [Duties]`,

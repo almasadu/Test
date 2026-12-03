@@ -25,6 +25,20 @@ BUCKETS = (BUCKET_RAW, BUCKET_CONVERSION, BUCKET_LOGISTICS)
 
 HARD_MAX_DISCOUNT = 0.5  # BR-06: жёсткий предел потолка скидки
 
+# Компоненты унифицированного Supplier Cost Breakdown (BR-18). Каждая статья Should-Cost
+# относится к одному из них, что позволяет сравнивать структуру затрат поставщика с эталоном.
+COMP_RAW = "raw_material_cost"
+COMP_MFG = "manufacturing_cost"
+COMP_LOG = "logistics_packaging_cost"
+COMP_OH = "overhead_cost"
+COMPONENTS = (COMP_RAW, COMP_MFG, COMP_LOG, COMP_OH)
+COMPONENT_LABELS = {
+    COMP_RAW: "Сырьё / компоненты",
+    COMP_MFG: "Производство / сборка",
+    COMP_LOG: "Логистика и упаковка",
+    COMP_OH: "Накладные",
+}
+
 
 class ValidationError(ValueError):
     """Ошибка валидации входных данных. `errors` — список понятных сообщений."""
@@ -39,6 +53,7 @@ class LineItem:
     name: str
     bucket: str
     value: float  # KZT за единицу
+    component: str = COMP_RAW  # компонент Cost Breakdown (BR-18)
 
 
 @dataclass(frozen=True)
@@ -110,6 +125,20 @@ class ShouldCostResult:
     @property
     def uses_proxy(self) -> bool:
         return bool(self.assumptions)
+
+    def component_total(self, component: str) -> float:
+        return float(sum(i.value for i in self.line_items if i.component == component))
+
+    def component_structure(self) -> dict[str, float]:
+        """Эталонная структура в терминах Cost Breakdown за единицу (после скидки за объём).
+
+        Скидка распределяется пропорционально по компонентам, поэтому
+        sum(компоненты) × (1 + target_margin) == should_cost_unit.
+        """
+        f = self.volume_factor
+        out = {c: self.component_total(c) * f for c in COMPONENTS}
+        out["margin_pct"] = self.target_margin
+        return out
 
     def breakdown_df(self) -> pd.DataFrame:
         df = pd.DataFrame(
@@ -298,68 +327,82 @@ def volume_discount(quantity: float, discount_cfg: Mapping[str, Any], max_discou
 # --------------------------------------------------------------------------------------
 # Категорные модели: возвращают список статей за единицу (KZT)
 # --------------------------------------------------------------------------------------
-def _metal_items(v: dict[str, float], q: float) -> list[LineItem]:
-    raw = v["base_price_usd"] * v["fx_rate"]
-    premium = raw * v["grade_premium_pct"]
-    processing = v["processing_cost_per_t"]
-    overhead = v["overhead_rate"] * (raw + premium + processing)
-    freight = v["distance_km"] * v["tariff_per_tkm"]
-    fixed = v["fixed_order_cost"] / q
-    duty = v["duty_rate"] * (raw + premium + processing + freight)  # A-05: база CIF
+def _maintenance_items(v: dict[str, float], q: float) -> list[LineItem]:
+    """Оборудование для ТОиР (шт): компоненты по курсу + сборка + испытания + доставка/упаковка."""
+    components = v["components_usd"] * v["fx_rate"]
+    assembly = v["assembly_hours"] * v["labor_rate_kzt"]
+    testing = v["testing_cost_kzt"]
+    production = components + assembly + testing
+    warranty = v["warranty_pct"] * production
+    overhead = v["overhead_rate"] * production
+    freight = v["freight_usd_per_unit"] * v["fx_rate"]
+    packaging = v["packaging_kzt"]
+    duty = v["duty_rate"] * (components + freight)  # A-05: база CIF (импортные компоненты)
     return [
-        LineItem("Металл по рынку", BUCKET_RAW, raw),
-        LineItem("Надбавка за марку/профиль", BUCKET_CONVERSION, premium),
-        LineItem("Переработка", BUCKET_CONVERSION, processing),
-        LineItem("Накладные", BUCKET_CONVERSION, overhead),
-        LineItem("Доставка (т·км)", BUCKET_LOGISTICS, freight),
-        LineItem("Фикс. расходы на партию", BUCKET_LOGISTICS, fixed),
-        LineItem("Пошлина", BUCKET_LOGISTICS, duty),
+        LineItem("Компоненты (двигатель, насос, рама)", BUCKET_RAW, components, COMP_RAW),
+        LineItem("Сборка", BUCKET_CONVERSION, assembly, COMP_MFG),
+        LineItem("Испытания и сертификация", BUCKET_CONVERSION, testing, COMP_MFG),
+        LineItem("Гарантийный резерв", BUCKET_CONVERSION, warranty, COMP_OH),
+        LineItem("Накладные", BUCKET_CONVERSION, overhead, COMP_OH),
+        LineItem("Доставка", BUCKET_LOGISTICS, freight, COMP_LOG),
+        LineItem("Упаковка", BUCKET_LOGISTICS, packaging, COMP_LOG),
+        LineItem("Пошлина", BUCKET_LOGISTICS, duty, COMP_LOG),
     ]
 
 
-def trucks_needed(weight_t: float, volume_m3: float, cap_t: float, cap_m3: float) -> int:
-    """A-11: количество ТС = лимитирующее ограничение по весу или объёму, минимум 1."""
-    by_weight = math.ceil(round(weight_t / cap_t, 9)) if cap_t > 0 else 1
-    by_volume = math.ceil(round(volume_m3 / cap_m3, 9)) if cap_m3 > 0 else 1
-    return int(max(1, by_weight, by_volume))
+def _hose_items(v: dict[str, float], q: float) -> list[LineItem]:
+    """Промышленные резиновые рукава (за погонный метр сборки).
 
-
-def _logistics_items(v: dict[str, float], q: float) -> list[LineItem]:
-    n = trucks_needed(v["cargo_weight_t"], v["cargo_volume_m3"], v["truck_capacity_t"], v["truck_capacity_m3"])
-    linehaul = n * v["rate_per_km"] * v["distance_km"]  # ставки в KZT
-    fuel = linehaul * v["fuel_surcharge_pct"]
-    overhead = v["overhead_rate"] * (linehaul + fuel)
-    fees = n * v["route_fees_per_truck"]
-    duty = v["duty_rate"] * linehaul
+    Смесь и проволока — с учётом технологических потерь; два фитинга на сборку
+    и опрессовка распределяются на длину сборки.
+    """
+    yield_factor = 1 + v["scrap_rate"]
+    length = v["assembly_length_m"]
+    rubber = v["compound_kg_per_m"] * v["rubber_price_kzt_per_kg"] * yield_factor
+    wire = v["wire_kg_per_m"] * v["wire_price_kzt_per_kg"] * yield_factor
+    fittings = 2 * v["fitting_price_kzt"] / length
+    processing = v["processing_cost_per_m"]
+    crimping = v["crimping_cost_kzt"] / length
+    overhead = v["overhead_rate"] * (rubber + wire + fittings + processing + crimping)
+    freight = v["freight_kzt_per_kg"] * (v["compound_kg_per_m"] + v["wire_kg_per_m"])
+    packaging = v["packaging_kzt_per_m"]
+    duty = v["duty_rate"] * (rubber + wire + fittings + freight)
     return [
-        LineItem(f"Линейная ставка ({n} ТС)", BUCKET_RAW, linehaul),
-        LineItem("Топливная надбавка", BUCKET_CONVERSION, fuel),
-        LineItem("Накладные экспедитора", BUCKET_CONVERSION, overhead),
-        LineItem("Сборы на маршруте", BUCKET_LOGISTICS, fees),
-        LineItem("Пошлина", BUCKET_LOGISTICS, duty),
+        LineItem("Резиновая смесь", BUCKET_RAW, rubber, COMP_RAW),
+        LineItem("Армирование (проволока)", BUCKET_RAW, wire, COMP_RAW),
+        LineItem("Фитинги", BUCKET_RAW, fittings, COMP_RAW),
+        LineItem("Экструзия, оплётка, вулканизация", BUCKET_CONVERSION, processing, COMP_MFG),
+        LineItem("Опрессовка", BUCKET_CONVERSION, crimping, COMP_MFG),
+        LineItem("Накладные", BUCKET_CONVERSION, overhead, COMP_OH),
+        LineItem("Доставка", BUCKET_LOGISTICS, freight, COMP_LOG),
+        LineItem("Упаковка", BUCKET_LOGISTICS, packaging, COMP_LOG),
+        LineItem("Пошлина", BUCKET_LOGISTICS, duty, COMP_LOG),
     ]
 
 
 def _it_items(v: dict[str, float], q: float) -> list[LineItem]:
+    """IT-оборудование (шт): net-цена конфигурации + CTO + сервис + доставка/страховка/пошлина."""
     hardware = v["list_price_usd"] * (1 - v["partner_discount_pct"]) * v["fx_rate"]
+    config = v["config_cost_usd"] * v["fx_rate"]
     warranty = hardware * v["warranty_pct"]
-    overhead = v["overhead_rate"] * (hardware + warranty)
+    overhead = v["overhead_rate"] * (hardware + config + warranty)
     freight = v["freight_usd_per_unit"] * v["fx_rate"]
     insurance = v["insurance_pct"] * hardware
     duty = v["duty_rate"] * (hardware + freight + insurance)  # A-05: база CIF
     return [
-        LineItem("Железо (net от прайса)", BUCKET_RAW, hardware),
-        LineItem("Гарантия / сервис", BUCKET_CONVERSION, warranty),
-        LineItem("Накладные дистрибьютора", BUCKET_CONVERSION, overhead),
-        LineItem("Доставка", BUCKET_LOGISTICS, freight),
-        LineItem("Страховка", BUCKET_LOGISTICS, insurance),
-        LineItem("Пошлина", BUCKET_LOGISTICS, duty),
+        LineItem("Железо (net от прайса)", BUCKET_RAW, hardware, COMP_RAW),
+        LineItem("Конфигурация и сборка (CTO)", BUCKET_CONVERSION, config, COMP_MFG),
+        LineItem("Гарантия / сервис", BUCKET_CONVERSION, warranty, COMP_OH),
+        LineItem("Накладные дистрибьютора", BUCKET_CONVERSION, overhead, COMP_OH),
+        LineItem("Доставка", BUCKET_LOGISTICS, freight, COMP_LOG),
+        LineItem("Страховка", BUCKET_LOGISTICS, insurance, COMP_LOG),
+        LineItem("Пошлина", BUCKET_LOGISTICS, duty, COMP_LOG),
     ]
 
 
 CATEGORY_MODELS = {
-    "metal": _metal_items,
-    "logistics": _logistics_items,
+    "maintenance_equipment": _maintenance_items,
+    "industrial_hoses": _hose_items,
     "it_hardware": _it_items,
 }
 

@@ -145,12 +145,12 @@ def test_best_supplier_skips_below_and_overpriced():
 
 # TC-27
 def test_should_cost_callable_per_quantity():
-    df = make_df([360_000, 360_000])
-    df.loc[1, "quantity"] = 1500
-    sc = lambda q: calculate_should_cost("metal", q).should_cost_unit
+    df = make_df([1_800_000, 1_800_000])
+    df["quantity"] = [10, 60]  # ступени скидки 2% и 8%
+    sc = lambda q: calculate_should_cost("maintenance_equipment", q).should_cost_unit
     a = analyze_quotes(df, sc).set_index("quantity")
-    assert a.loc[1500, "should_cost_unit"] < a.loc[100, "should_cost_unit"]
-    assert a.loc[100, "should_cost_unit"] == pytest.approx(sc(100))
+    assert a.loc[60, "should_cost_unit"] < a.loc[10, "should_cost_unit"]
+    assert a.loc[10, "should_cost_unit"] == pytest.approx(sc(10))
 
 
 def test_non_positive_should_cost_rejected():

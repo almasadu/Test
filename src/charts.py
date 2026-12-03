@@ -12,7 +12,15 @@ import pandas as pd  # noqa: E402
 import seaborn as sns  # noqa: E402
 from matplotlib.patches import Patch  # noqa: E402
 
-from .pricing_engine import BUCKET_CONVERSION, BUCKET_LOGISTICS, BUCKET_RAW, ShouldCostResult, waterfall_steps  # noqa: E402
+from .pricing_engine import (  # noqa: E402
+    BUCKET_CONVERSION,
+    BUCKET_LOGISTICS,
+    BUCKET_RAW,
+    COMPONENT_LABELS,
+    COMPONENTS,
+    ShouldCostResult,
+    waterfall_steps,
+)
 from .quote_analyzer import STATUS_BELOW, STATUS_FAIR, STATUS_ORDER, STATUS_OVER, STATUS_REVIEW, AnalysisConfig  # noqa: E402
 
 # Палитра: валидированный категориальный порядок + зарезервированные статусные цвета
@@ -22,6 +30,7 @@ GRID = "#e7e7e7"
 SURFACE = "#ffffff"
 SERIES = ["#257de0", "#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2", "#ec4647"]
 BUCKET_COLORS = {BUCKET_RAW: SERIES[0], BUCKET_CONVERSION: SERIES[1], BUCKET_LOGISTICS: SERIES[2]}
+COMPONENT_COLORS = dict(zip(COMPONENTS, SERIES[:4]))
 TOTAL_COLOR = "#3d3d3d"
 DISCOUNT_COLOR = SERIES[7]
 MARGIN_COLOR = SERIES[6]
@@ -273,6 +282,137 @@ def discount_curve_chart(curve: pd.DataFrame, quantity: float, current_discount:
         ax.set_ylim(0, max(curve["discount"].max(), max_discount or 0) * 100 * 1.25 + 0.5)
         ax.set_title("Кривая скидки за объём")
         _finish(fig, ax, None, grid_axis="y")
+    return fig
+
+
+# --------------------------------------------------------------------------------------
+# 6–8. Supplier Cost Breakdown (FR-36…FR-38)
+# --------------------------------------------------------------------------------------
+def breakdown_structure_chart(compared: pd.DataFrame, benchmark: dict, unit: str = "ед."):
+    """Структура цены поставщиков (компоненты + маржа) vs эталон Should-Cost.
+
+    Заштрихованы автоматически заполненные компоненты; ◆ — цена КП (если не совпадает с формулой).
+    """
+    df = compared.sort_values("calculated_unit_price").reset_index(drop=True)
+    rows = [benchmark] + df.to_dict("records")
+    labels = ["Should-Cost (эталон)"] + [
+        f"{r['supplier_name']}" + ("  *" if r.get("has_imputed_values") else "") for r in rows[1:]
+    ]
+    with plt.rc_context(STYLE):
+        fig, ax = plt.subplots(figsize=(10, 0.55 * len(rows) + 2.4))
+        y = np.arange(len(rows))
+        left = np.zeros(len(rows))
+        parts = [*COMPONENTS, "margin_amount"]
+        colors = {**COMPONENT_COLORS, "margin_amount": MARGIN_COLOR}
+        names = {**COMPONENT_LABELS, "margin_amount": "Маржа"}
+        for part in parts:
+            vals = np.array([float(r[part]) for r in rows])
+            imputed = [
+                i > 0 and (part if part != "margin_amount" else "margin_pct") in str(rows[i].get("imputed_fields", ""))
+                for i in range(len(rows))
+            ]
+            ax.barh(y, vals, left=left, color=colors[part], height=0.62, edgecolor=SURFACE, linewidth=1.5,
+                    label=names[part], hatch=None)
+            for i in np.where(imputed)[0]:
+                ax.barh(y[i], vals[i], left=left[i], height=0.62, color="none", edgecolor=SURFACE, hatch="////",
+                        linewidth=0)
+            left += vals
+        sc_price = float(benchmark["calculated_unit_price"])
+        ax.axvline(sc_price, color=INK, lw=1.6, ls="--", zorder=3, label=f"Should-Cost: {fmt_money(sc_price)}")
+        xmax = max(left.max(), max(float(r["quoted_unit_price"]) for r in rows))
+        for i, r in enumerate(rows):
+            q, c = float(r["quoted_unit_price"]), float(r["calculated_unit_price"])
+            if i > 0 and r.get("formula_mismatch"):
+                ax.scatter(q, i, marker="D", s=70, color=INK, zorder=5, edgecolor=SURFACE, linewidth=1.5)
+            text = fmt_money(c) if i == 0 else f"{fmt_money(q)}  ({(q / sc_price - 1) * 100:+.1f}%)"
+            if i > 0 and r.get("formula_mismatch"):
+                text += f"  ◆ формула {fmt_money(c)}"
+            ax.text(max(q, c) + xmax * 0.022, i, text, va="center", fontsize=8.5, color=INK)
+        ax.set_yticks(y, labels)
+        ax.get_yticklabels()[0].set_fontweight("bold")
+        ax.invert_yaxis()
+        ax.set_xlim(0, xmax * 1.32)
+        _axis_money(ax)
+        ax.set_xlabel(f"Цена за {unit}, KZT без НДС")
+        ax.set_title("Структура цены: поставщики vs Should-Cost")
+        h, lbl = ax.get_legend_handles_labels()
+        h += [Patch(facecolor="#bbbbbb", hatch="////", edgecolor=SURFACE, label="Заполнено автоматически"),
+              plt.Line2D([], [], marker="D", ls="", color=INK, label="Цена КП ≠ формула")]
+        ax.legend(handles=h, loc="upper center", bbox_to_anchor=(0.5, -0.1 - 0.5 / (len(rows) + 4)), ncols=4)
+        _finish(fig, ax, "Сумма компонентов × (1 + маржа); * — есть автозаполненные поля; % — цена КП к Should-Cost")
+    return fig
+
+
+def breakdown_deviation_chart(compared: pd.DataFrame, cfg: AnalysisConfig | None = None):
+    """Отклонение цены КП и цены по формуле от Should-Cost, % (с коридором Fair / Review)."""
+    cfg = cfg or AnalysisConfig()
+    df = compared.sort_values("dev_quoted_vs_sc_pct").reset_index(drop=True)
+    with plt.rc_context(STYLE):
+        fig, ax = plt.subplots(figsize=(10, 0.6 * len(df) + 2.2))
+        y = np.arange(len(df))
+        ax.axvspan(cfg.lower_pct, cfg.upper_pct, color=STATUS_COLORS[STATUS_FAIR], alpha=0.10, lw=0,
+                   label=f"Коридор Fair ({cfg.lower_pct:+g}%…{cfg.upper_pct:+g}%)")
+        ax.axvspan(cfg.upper_pct, cfg.review_upper_pct, color=STATUS_COLORS[STATUS_REVIEW], alpha=0.10, lw=0,
+                   label=f"Зона Review (до {cfg.review_upper_pct:+g}%)")
+        h = 0.36
+        ax.barh(y - h / 2, df["dev_quoted_vs_sc_pct"], height=h, color=[STATUS_COLORS[s] for s in df["status"]],
+                edgecolor=SURFACE, linewidth=1)
+        ax.barh(y + h / 2, df["dev_calculated_vs_sc_pct"], height=h, color="#c9c9c9", edgecolor=SURFACE,
+                linewidth=1, label="Цена по формуле (Σ × (1 + маржа))")
+        ax.axvline(0, color=INK, lw=1.6)
+        span = max(abs(df["dev_quoted_vs_sc_pct"]).max(), abs(df["dev_calculated_vs_sc_pct"]).max(),
+                   cfg.review_upper_pct)
+        for i, r in df.iterrows():
+            v = r["dev_quoted_vs_sc_pct"]
+            ax.text(v + (span * 0.02 if v >= 0 else -span * 0.02), i - h / 2,
+                    f"{v:+.1f}% {STATUS_ICONS[r['status']]}", va="center", ha="left" if v >= 0 else "right",
+                    fontsize=8.5, color=INK)
+        ax.set_yticks(y, [f"{n}" + ("  *" if imp else "") for n, imp in zip(df["supplier_name"], df["has_imputed_values"])])
+        ax.invert_yaxis()
+        lo = min(df["dev_quoted_vs_sc_pct"].min(), df["dev_calculated_vs_sc_pct"].min(), cfg.lower_pct)
+        ax.set_xlim(lo - span * 0.25, span * 1.25)
+        ax.xaxis.set_major_formatter(matplotlib.ticker.FuncFormatter(lambda v, _: f"{v:+.0f}%"))
+        ax.set_xlabel("Отклонение от Should-Cost, %")
+        ax.set_title("Отклонение цен от бенчмарка Should-Cost")
+        status_handles = [Patch(color=STATUS_COLORS[s], label=f"Цена КП: {STATUS_ICONS[s]} {s}") for s in STATUS_ORDER
+                          if s in set(df["status"])]
+        hh, _ = ax.get_legend_handles_labels()
+        ax.legend(handles=hh + status_handles, loc="upper center",
+                  bbox_to_anchor=(0.5, -0.12 - 0.6 / (len(df) + 4)), ncols=3)
+        _finish(fig, ax, "Верхний столбец — цена КП (цвет = статус), нижний — цена по формуле; * — автозаполнение")
+    return fig
+
+
+def component_deviation_heatmap(compared: pd.DataFrame):
+    """Тепловая карта: отклонение каждого компонента поставщика от эталона Should-Cost, %."""
+    cols = [f"{c}_vs_sc_pct" for c in COMPONENTS]
+    mat = compared.set_index("supplier_name")[cols].copy()
+    mat.columns = [COMPONENT_LABELS[c].replace(" / ", " /\n").replace(" и ", "\nи ") for c in COMPONENTS]
+    mat["Маржа,\nп.п."] = compared.set_index("supplier_name")["margin_vs_sc_pp"]
+    # маски автозаполненных ячеек — подписываем «≈»
+    imputed = compared.set_index("supplier_name")["imputed_fields"].fillna("")
+    annot = mat.copy().astype(object)
+    for sup in mat.index:
+        flds = str(imputed.loc[sup]) if not isinstance(imputed.loc[sup], pd.Series) else str(imputed.loc[sup].iloc[0])
+        for c, lbl in zip([*COMPONENTS, "margin_pct"], mat.columns):
+            v = mat.loc[sup, lbl]
+            v = v.iloc[0] if isinstance(v, pd.Series) else v
+            mark = "≈" if c in flds else ""
+            annot.loc[sup, lbl] = "—" if not np.isfinite(v) else f"{mark}{v:+.0f}"
+    lim = float(np.nanmax(np.abs(mat.to_numpy(dtype=float)))) if np.isfinite(mat.to_numpy(dtype=float)).any() else 1
+    lim = max(lim, 10.0)
+    with plt.rc_context(STYLE):
+        fig, ax = plt.subplots(figsize=(10, 0.45 * len(mat) + 2.4))
+        sns.heatmap(mat.astype(float), annot=annot.to_numpy(), fmt="", cmap="RdBu_r", center=0, vmin=-lim, vmax=lim,
+                    linewidths=2, linecolor=SURFACE, ax=ax, cbar_kws={"label": "% к эталону (маржа — п.п.)"},
+                    annot_kws={"fontsize": 9})
+        ax.set_xlabel("")
+        ax.set_ylabel("")
+        ax.tick_params(axis="x", rotation=0)
+        ax.set_title("Отклонение компонентов от структуры Should-Cost")
+        ax.text(0, 1.01, "Красный — дороже эталона, синий — дешевле; ≈ — значение заполнено автоматически",
+                transform=ax.transAxes, fontsize=9, color=INK_2, va="bottom")
+        fig.tight_layout()
     return fig
 
 

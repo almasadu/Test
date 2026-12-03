@@ -1,10 +1,17 @@
 {
   "_meta": {
-    "version": "1.0",
+    "version": "2.0",
     "calc_currency": "KZT",
     "price_basis": "Цены сравниваются без НДС (net). НДС показывается справочно.",
-    "updated": "2026-11-28",
-    "note": "Все значения default — прокси для демо, а не рыночные котировки. Перед использованием заменить на данные из ERP / прайс-листов / биржевых индексов."
+    "updated": "2026-12-03",
+    "note": "Все значения default — прокси для демо, а не рыночные котировки. Перед использованием заменить на данные из ERP / прайс-листов / биржевых индексов.",
+    "breakdown_columns": [
+      "raw_material_cost",
+      "manufacturing_cost",
+      "logistics_packaging_cost",
+      "overhead_cost",
+      "margin_pct"
+    ]
   },
   "common": {
     "fx_rate": {
@@ -63,12 +70,13 @@
     }
   },
   "categories": {
-    "metal": {
-      "name": "Металлопрокат",
-      "unit": "т",
-      "unit_long": "тонна",
-      "example": "Арматура А500С Ø12, доставка ЖД до склада в РК",
-      "default_quantity": 120,
+    "maintenance_equipment": {
+      "name": "Maintenance Equipment",
+      "name_ru": "Оборудование для ТОиР",
+      "unit": "шт",
+      "unit_long": "единица оборудования",
+      "example": "Насосный агрегат 15 кВт на раме с муфтой и КИП для ремонтных служб",
+      "default_quantity": 12,
       "discount": {
         "model": "tiered",
         "tiers": [
@@ -77,184 +85,255 @@
             0.0
           ],
           [
-            50,
+            5,
             0.02
           ],
           [
-            200,
+            20,
             0.05
           ],
           [
-            500,
+            50,
             0.08
           ],
           [
-            1000,
-            0.12
+            100,
+            0.1
           ]
         ]
       },
       "overrides": {
-        "overhead_rate": 0.05,
-        "target_margin": 0.08,
-        "duty_rate": 0.0
+        "overhead_rate": 0.08,
+        "target_margin": 0.12,
+        "duty_rate": 0.05
       },
       "params": {
-        "base_price_usd": {
-          "label": "Рыночная цена",
-          "unit": "USD/т",
-          "default": 560.0,
+        "components_usd": {
+          "label": "Базовые компоненты (двигатель, насос, рама)",
+          "unit": "USD/шт",
+          "default": 2400.0,
+          "min": 0.0,
+          "max": 10000000,
+          "impact": "high",
+          "source": "Прайсы производителей компонентов, спецификация"
+        },
+        "assembly_hours": {
+          "label": "Трудоёмкость сборки",
+          "unit": "ч/шт",
+          "default": 8.0,
           "min": 0.0,
           "max": 10000,
-          "impact": "high",
-          "source": "Биржевой индекс (LME/Metal Expert), прайс меткомбината"
-        },
-        "grade_premium_pct": {
-          "label": "Надбавка за марку/профиль",
-          "unit": "доля",
-          "default": 0.04,
-          "min": 0.0,
-          "max": 1.0,
           "impact": "medium",
-          "source": "Прайс-лист производителя, экстры за марку стали"
+          "source": "Нормы времени, технологическая карта"
         },
-        "processing_cost_per_t": {
-          "label": "Переработка (резка/гибка)",
-          "unit": "KZT/т",
-          "default": 12000.0,
+        "labor_rate_kzt": {
+          "label": "Ставка труда с начислениями",
+          "unit": "KZT/ч",
+          "default": 6000.0,
           "min": 0.0,
           "max": 1000000,
-          "impact": "low",
-          "source": "Прайс металлобазы / сервисного центра"
-        },
-        "distance_km": {
-          "label": "Расстояние доставки",
-          "unit": "км",
-          "default": 1200.0,
-          "min": 0.0,
-          "max": 20000,
           "impact": "medium",
-          "source": "Маршрут ЖД (Тарифное руководство), карта"
+          "source": "Статистика зарплат отрасли (БНС РК)"
         },
-        "tariff_per_tkm": {
-          "label": "Тариф перевозки",
-          "unit": "KZT/(т·км)",
-          "default": 11.0,
-          "min": 0.0,
-          "max": 1000,
-          "impact": "medium",
-          "source": "Тарифы КТЖ / экспедитора"
-        },
-        "fixed_order_cost": {
-          "label": "Фикс. расходы на партию (погрузка, документы)",
-          "unit": "KZT/партия",
-          "default": 180000.0,
+        "testing_cost_kzt": {
+          "label": "Испытания и сертификация",
+          "unit": "KZT/шт",
+          "default": 35000.0,
           "min": 0.0,
           "max": 100000000,
           "impact": "low",
-          "source": "Счета экспедитора за прошлые поставки"
-        }
-      }
-    },
-    "logistics": {
-      "name": "Авто/ЖД логистика",
-      "unit": "рейс",
-      "unit_long": "рейс (отправка)",
-      "example": "Автоперевозка FTL Алматы → Астана, 20 т / 82 м³",
-      "default_quantity": 24,
-      "discount": {
-        "model": "log",
-        "k": 0.03,
-        "q0": 5
-      },
-      "overrides": {
-        "overhead_rate": 0.07,
-        "target_margin": 0.1,
-        "duty_rate": 0.0
-      },
-      "params": {
-        "rate_per_km": {
-          "label": "Базовая ставка на 1 ТС",
-          "unit": "KZT/км",
-          "default": 420.0,
+          "source": "Тарифы испытательной лаборатории"
+        },
+        "freight_usd_per_unit": {
+          "label": "Доставка",
+          "unit": "USD/шт",
+          "default": 90.0,
           "min": 0.0,
-          "max": 100000,
-          "impact": "high",
-          "source": "Тарифы перевозчиков, биржи грузов (ATI и аналоги)"
+          "max": 1000000,
+          "impact": "low",
+          "source": "Ставки экспедитора"
         },
-        "distance_km": {
-          "label": "Расстояние маршрута",
-          "unit": "км",
-          "default": 1250.0,
-          "min": 0.0,
-          "max": 20000,
-          "impact": "high",
-          "source": "Маршрутизатор / карта"
-        },
-        "cargo_weight_t": {
-          "label": "Вес груза на отправку",
-          "unit": "т",
-          "default": 18.0,
-          "min": 0.0,
-          "max": 10000,
-          "impact": "medium",
-          "source": "Спецификация отгрузки / ERP"
-        },
-        "cargo_volume_m3": {
-          "label": "Объём груза на отправку",
-          "unit": "м³",
-          "default": 60.0,
-          "min": 0.0,
-          "max": 100000,
-          "impact": "medium",
-          "source": "Спецификация отгрузки / ERP"
-        },
-        "truck_capacity_t": {
-          "label": "Грузоподъёмность ТС",
-          "unit": "т",
-          "default": 20.0,
-          "min": 0.001,
-          "max": 1000,
-          "impact": "medium",
-          "source": "Тип ТС (еврофура)"
-        },
-        "truck_capacity_m3": {
-          "label": "Вместимость ТС",
-          "unit": "м³",
-          "default": 82.0,
-          "min": 0.001,
-          "max": 10000,
-          "impact": "medium",
-          "source": "Тип ТС (еврофура)"
-        },
-        "fuel_surcharge_pct": {
-          "label": "Топливная надбавка",
-          "unit": "доля",
-          "default": 0.12,
-          "min": 0.0,
-          "max": 2.0,
-          "impact": "medium",
-          "source": "Индекс цен на ДТ, условия договора"
-        },
-        "route_fees_per_truck": {
-          "label": "Сборы на маршруте (платные дороги, терминалы)",
-          "unit": "KZT/ТС",
-          "default": 28000.0,
+        "packaging_kzt": {
+          "label": "Упаковка (обрешётка, консервация)",
+          "unit": "KZT/шт",
+          "default": 15000.0,
           "min": 0.0,
           "max": 10000000,
           "impact": "low",
-          "source": "Тарифы платных дорог, терминалов"
+          "source": "Счета поставщиков тары"
+        },
+        "warranty_pct": {
+          "label": "Гарантийный резерв (доля от себестоимости)",
+          "unit": "доля",
+          "default": 0.03,
+          "min": 0.0,
+          "max": 1.0,
+          "impact": "low",
+          "source": "Статистика гарантийных случаев"
         }
+      },
+      "breakdown_norms": {
+        "raw_material_cost": 0.778,
+        "manufacturing_cost": 0.052,
+        "logistics_packaging_cost": 0.079,
+        "overhead_cost": 0.091,
+        "margin_pct": 0.12
+      }
+    },
+    "industrial_hoses": {
+      "name": "Industrial Rubber Hoses",
+      "name_ru": "Промышленные резиновые рукава",
+      "unit": "м",
+      "unit_long": "погонный метр рукава в сборе",
+      "example": "Рукав РВД 2SN DN25 (две стальные оплётки), сборки по 5 м с опрессованными фитингами",
+      "default_quantity": 600,
+      "discount": {
+        "model": "tiered",
+        "tiers": [
+          [
+            0,
+            0.0
+          ],
+          [
+            200,
+            0.02
+          ],
+          [
+            500,
+            0.04
+          ],
+          [
+            1000,
+            0.07
+          ],
+          [
+            3000,
+            0.1
+          ]
+        ]
+      },
+      "overrides": {
+        "overhead_rate": 0.07,
+        "target_margin": 0.12,
+        "duty_rate": 0.0
       },
       "exclude_common": [
         "fx_rate"
-      ]
+      ],
+      "params": {
+        "compound_kg_per_m": {
+          "label": "Расход резиновой смеси",
+          "unit": "кг/м",
+          "default": 0.9,
+          "min": 0.0,
+          "max": 100,
+          "impact": "medium",
+          "source": "Техкарта / масса рукава по каталогу"
+        },
+        "rubber_price_kzt_per_kg": {
+          "label": "Цена резиновой смеси",
+          "unit": "KZT/кг",
+          "default": 1500.0,
+          "min": 0.0,
+          "max": 1000000,
+          "impact": "high",
+          "source": "Индексы цен на каучук, прайс смесителя"
+        },
+        "wire_kg_per_m": {
+          "label": "Расход стальной проволоки (армирование)",
+          "unit": "кг/м",
+          "default": 0.45,
+          "min": 0.0,
+          "max": 100,
+          "impact": "medium",
+          "source": "Конструкция рукава (число оплёток)"
+        },
+        "wire_price_kzt_per_kg": {
+          "label": "Цена латунированной проволоки",
+          "unit": "KZT/кг",
+          "default": 900.0,
+          "min": 0.0,
+          "max": 1000000,
+          "impact": "medium",
+          "source": "Прайс металлокорда"
+        },
+        "fitting_price_kzt": {
+          "label": "Фитинг (1 шт)",
+          "unit": "KZT/шт",
+          "default": 2500.0,
+          "min": 0.0,
+          "max": 10000000,
+          "impact": "medium",
+          "source": "Прайс производителя фитингов"
+        },
+        "assembly_length_m": {
+          "label": "Длина рукава в сборе",
+          "unit": "м",
+          "default": 5.0,
+          "min": 0.1,
+          "max": 1000,
+          "impact": "medium",
+          "source": "Спецификация заказа"
+        },
+        "processing_cost_per_m": {
+          "label": "Экструзия, оплётка, вулканизация",
+          "unit": "KZT/м",
+          "default": 700.0,
+          "min": 0.0,
+          "max": 1000000,
+          "impact": "medium",
+          "source": "Бенчмарк конверсионных затрат"
+        },
+        "crimping_cost_kzt": {
+          "label": "Опрессовка (на сборку)",
+          "unit": "KZT/сборка",
+          "default": 1500.0,
+          "min": 0.0,
+          "max": 1000000,
+          "impact": "low",
+          "source": "Прайс сервисного центра РВД"
+        },
+        "scrap_rate": {
+          "label": "Технологические потери (брак)",
+          "unit": "доля",
+          "default": 0.04,
+          "min": 0.0,
+          "max": 0.5,
+          "impact": "low",
+          "source": "Статистика выхода годного"
+        },
+        "freight_kzt_per_kg": {
+          "label": "Доставка",
+          "unit": "KZT/кг",
+          "default": 120.0,
+          "min": 0.0,
+          "max": 100000,
+          "impact": "low",
+          "source": "Тарифы перевозчика"
+        },
+        "packaging_kzt_per_m": {
+          "label": "Упаковка (бухты, плёнка)",
+          "unit": "KZT/м",
+          "default": 60.0,
+          "min": 0.0,
+          "max": 100000,
+          "impact": "low",
+          "source": "Счета поставщиков тары"
+        }
+      },
+      "breakdown_norms": {
+        "raw_material_cost": 0.655,
+        "manufacturing_cost": 0.232,
+        "logistics_packaging_cost": 0.051,
+        "overhead_cost": 0.062,
+        "margin_pct": 0.12
+      }
     },
     "it_hardware": {
-      "name": "IT-оборудование",
+      "name": "IT Equipment",
       "unit": "шт",
       "unit_long": "единица оборудования",
-      "example": "Сервер 2U, 2×CPU, 256 GB RAM, 4×1.92 TB SSD",
+      "example": "Сервер 2U, 2×CPU, 256 GB RAM, 4×1.92 TB SSD, конфигурация под заказ (CTO)",
       "default_quantity": 20,
       "discount": {
         "model": "tiered",
@@ -305,8 +384,17 @@
           "impact": "high",
           "source": "Deal registration, история закупок"
         },
+        "config_cost_usd": {
+          "label": "Конфигурация и сборка (CTO)",
+          "unit": "USD/шт",
+          "default": 80.0,
+          "min": 0.0,
+          "max": 100000,
+          "impact": "low",
+          "source": "Прайс услуг интегратора / дистрибьютора"
+        },
         "warranty_pct": {
-          "label": "Гарантия/сервис (доля от железа)",
+          "label": "Гарантия / сервис (доля от железа)",
           "unit": "доля",
           "default": 0.08,
           "min": 0.0,
@@ -332,7 +420,19 @@
           "impact": "low",
           "source": "Ставки экспресс/авиа-перевозчика"
         }
+      },
+      "name_ru": "IT-оборудование",
+      "breakdown_norms": {
+        "raw_material_cost": 0.864,
+        "manufacturing_cost": 0.009,
+        "logistics_packaging_cost": 0.02,
+        "overhead_cost": 0.107,
+        "margin_pct": 0.07
       }
     }
+  },
+  "breakdown": {
+    "tolerance_pct": 2.0,
+    "note": "Нормы структуры затрат (доли direct_subtotal) и маржа по умолчанию — для автозаполнения пропусков в Cost Breakdown поставщика. Ориентиры, откалиброваны по эталонной модели категории."
   }
 }

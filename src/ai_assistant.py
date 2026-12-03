@@ -12,7 +12,7 @@ from typing import Any, Iterator
 import pandas as pd
 import requests
 
-from .pricing_engine import ShouldCostResult
+from .pricing_engine import COMPONENT_LABELS, COMPONENTS, ShouldCostResult
 
 OPENROUTER_URL = "https://openrouter.ai/api/v1/chat/completions"
 DEFAULT_MODEL = "anthropic/claude-haiku-5.5"
@@ -37,7 +37,10 @@ SYSTEM_PROMPT = """Ты — опытный эксперт по закупкам 
 - Суммы — в тенге (₸) без НДС, если не сказано иное. Числа пиши с пробелом между тысячами.
 - Отвечай по-русски, кратко и по делу, в Markdown: короткие заголовки, списки, жирным — ключевые цифры.
 - Статусы КП: Fair / Competitive (−5…+8% к Should-Cost), Review Required (+8…+20%),
-  Overpriced / Anomaly (> +20% или z > 2), Below Corridor / Verify (< −5%: риск демпинга или не той спецификации)."""
+  Overpriced / Anomaly (> +20% или z > 2), Below Corridor / Verify (< −5%: риск демпинга или не той спецификации).
+- Cost Breakdown поставщика: цена по формуле = (сырьё + производство + логистика/упаковка + накладные) × (1 + маржа).
+  Значения с «≈» оценены по нормам категории, а не раскрыты поставщиком — их нужно запросить. Компоненты,
+  заметно превышающие эталон Should-Cost, и расхождение цены КП с формулой — главные аргументы в переговорах."""
 
 ACTIONS = {
     "explain": (
@@ -91,8 +94,12 @@ def build_context(
     analysis: pd.DataFrame | None = None,
     summary: dict | None = None,
     sens: pd.DataFrame | None = None,
+    breakdown: pd.DataFrame | None = None,
 ) -> str:
-    """Текстовое описание текущего расчёта для промпта (компактно, без лишних данных)."""
+    """Текстовое описание текущего расчёта для промпта (компактно, без лишних данных).
+
+    `breakdown` — результат cost_breakdown.compare_to_should_cost (Cost Breakdown поставщиков).
+    """
     r = result
     lines = [
         f"## Категория: {r.category_name}; единица: {r.unit}; объём Q = {r.quantity:g} {r.unit}",
@@ -131,6 +138,28 @@ def build_context(
             f"vs среднее {_fmt(summary['savings_vs_avg'])} ₸; потенциал до Should-Cost "
             f"{_fmt(summary['negotiation_potential'])} ₸."
         )
+    if breakdown is not None and not breakdown.empty:
+        ref = r.component_structure()
+        lines.append(
+            "### Эталонная структура Should-Cost (за единицу после скидки): "
+            + "; ".join(f"{COMPONENT_LABELS[c]} {_fmt(ref[c])} ₸" for c in COMPONENTS)
+            + f"; маржа {ref['margin_pct']:.1%}"
+        )
+        lines.append(f"### Cost Breakdown поставщиков (n = {len(breakdown)}; "
+                     "≈ — значение заполнено автоматически по нормам категории, не от поставщика)")
+        for row in breakdown.head(MAX_CONTEXT_QUOTES).to_dict("records"):
+            imp = str(row.get("imputed_fields") or "")
+            comps = ", ".join(
+                f"{COMPONENT_LABELS[c]} {'≈' if c in imp else ''}{_fmt(row[c])} ₸ ({row[f'{c}_vs_sc_pct']:+.0f}%)"
+                for c in COMPONENTS
+            )
+            lines.append(
+                f"- {row['supplier_name']}: {comps}; маржа {'≈' if 'margin_pct' in imp else ''}{row['margin_pct']:.1%}; "
+                f"цена по формуле {_fmt(row['calculated_unit_price'])} ₸; цена КП {_fmt(row['quoted_unit_price'])} ₸ "
+                f"({row['dev_quoted_vs_sc_pct']:+.1f}% к Should-Cost); "
+                + ("РАСХОЖДЕНИЕ формулы " + f"{row['mismatch_pct']:+.1f}%; " if row.get("formula_mismatch") else "")
+                + f"статус {row['status']}"
+            )
     return "\n".join(lines)
 
 

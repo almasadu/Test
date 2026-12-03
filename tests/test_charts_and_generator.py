@@ -13,9 +13,9 @@ CATEGORIES = list(list_categories())
 
 # TC-40
 def test_generator_reproducible():
-    a = generate_quotes("metal", seed=1)
-    b = generate_quotes("metal", seed=1)
-    c = generate_quotes("metal", seed=2)
+    a = generate_quotes("maintenance_equipment", seed=1)
+    b = generate_quotes("maintenance_equipment", seed=1)
+    c = generate_quotes("maintenance_equipment", seed=2)
     pd.testing.assert_frame_equal(a, b)
     assert not a.equals(c)
 
@@ -52,8 +52,8 @@ def test_all_charts_render(category):
 
 # TC-43
 def test_charts_single_supplier():
-    r = calculate_should_cost("metal", 10)
-    a = analyze_quotes(generate_quotes("metal", r.should_cost_unit, 10, n_suppliers=1), r.should_cost_unit)
+    r = calculate_should_cost("maintenance_equipment", 10)
+    a = analyze_quotes(generate_quotes("maintenance_equipment", r.should_cost_unit, 10, n_suppliers=1), r.should_cost_unit)
     for fig in (charts.quotes_comparison_chart(a, r.should_cost_unit), charts.price_distribution_chart(a, r.should_cost_unit)):
         assert charts.fig_to_bytes(fig, "png", dpi=40)
         plt.close(fig)

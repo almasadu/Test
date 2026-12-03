@@ -1,8 +1,8 @@
 supplier_name,unit_price,quantity,delivery_days,incoterms,payment_terms_days
-TechDistribution,4820000.0,20.0,40,DAP,60
-Server Pro KZ,4901000.0,10.0,37,CIP,0
-NetPoint,4745000.0,20.0,60,DAP,0
-Integra Group,4577000.0,20.0,51,DDP,45
-Digital Systems,4696000.0,20.0,51,CIP,0
-CloudHard,4110000.0,20.0,46,DDP,0
-Astana IT Solutions,6285000.0,20.0,43,CIP,45
+TechDistribution,4868000.0,20.0,40,DAP,60
+Server Pro KZ,4950000.0,10.0,37,CIP,0
+NetPoint,4792000.0,20.0,60,DAP,0
+Integra Group,4622000.0,20.0,51,DDP,45
+Digital Systems,4742000.0,20.0,51,CIP,0
+CloudHard,4151000.0,20.0,46,DDP,0
+Astana IT Solutions,6347000.0,20.0,43,CIP,45

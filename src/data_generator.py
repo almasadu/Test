@@ -15,16 +15,17 @@ DATA_DIR = Path(__file__).resolve().parent.parent / "data"
 
 # Вымышленные названия поставщиков
 SUPPLIERS = {
-    "metal": ["СтальИнвест", "KazMetal Trade", "Евразия Прокат", "Арматура-Центр", "МеталлСнаб KZ",
-              "Uralsteel Supply", "Темір Сервис", "ПромМеталл Астана"],
-    "logistics": ["Жол Транс", "Steppe Logistics", "КазТрансЭкспедиция", "Silk Way Cargo", "Asia Freight KZ",
-                  "Тұран Логистик", "Express Line", "Global Route"],
+    "maintenance_equipment": ["ТехРемСервис", "PumpService KZ", "Индустриал Механик", "Агрегат-Центр",
+                              "Maintenance Pro", "Сарыарка Машинери", "МехСнаб Астана", "EquipTech Asia"],
+    "industrial_hoses": ["РукавПром", "HydroFlex KZ", "Шланг-Центр", "Гидравлика Сервис", "RubberLine",
+                         "ПромРТИ Караганда", "FluidTech", "Евразия РВД"],
     "it_hardware": ["TechDistribution", "Astana IT Solutions", "Server Pro KZ", "Digital Systems", "NetPoint",
                     "Integra Group", "CloudHard", "Систем Интегратор"],
 }
-DELIVERY_DAYS = {"metal": (7, 30), "logistics": (1, 5), "it_hardware": (14, 60)}
-INCOTERMS = {"metal": ["DAP", "FCA", "CPT", "DAP"], "logistics": ["n/a"], "it_hardware": ["DDP", "DAP", "CIP"]}
-ROUNDING = {"metal": 100, "logistics": 500, "it_hardware": 1000}
+DELIVERY_DAYS = {"maintenance_equipment": (21, 75), "industrial_hoses": (3, 21), "it_hardware": (14, 60)}
+INCOTERMS = {"maintenance_equipment": ["DAP", "FCA", "CPT", "DDP"], "industrial_hoses": ["DAP", "FCA", "EXW"],
+             "it_hardware": ["DDP", "DAP", "CIP"]}
+ROUNDING = {"maintenance_equipment": 1000, "industrial_hoses": 10, "it_hardware": 1000}
 
 
 def generate_quotes(
@@ -89,19 +90,83 @@ def add_dirty_rows(df: pd.DataFrame) -> pd.DataFrame:
     return pd.concat([df, dirty], ignore_index=True)
 
 
+def generate_breakdown(
+    category: str,
+    should_cost=None,
+    n_suppliers: int = 6,
+    seed: int = 42,
+) -> pd.DataFrame:
+    """Синтетические Supplier Cost Breakdown вокруг эталонной структуры Should-Cost.
+
+    Каждый компонент поставщика = эталон × N(1.04, 0.07); маржа = норма + N(0, 3 п.п.).
+    Цена КП = direct_subtotal × (1 + маржа) с округлением категории (формула сходится).
+    """
+    from .cost_breakdown import COMPONENTS, benchmark_row
+
+    params = load_params()
+    cat = params["categories"][category]
+    sc = should_cost or calculate_should_cost(category, cat["default_quantity"], params=params)
+    ref = benchmark_row(sc)
+    n = int(np.clip(n_suppliers, 1, len(SUPPLIERS[category])))
+    rng = np.random.default_rng(seed)
+    names = list(rng.choice(SUPPLIERS[category], size=n, replace=False))
+    rows = []
+    for name in names:
+        comps = {c: round(float(ref[c] * rng.normal(1.04, 0.07)), 2) for c in COMPONENTS}
+        margin = float(np.clip(ref["margin_pct"] + rng.normal(0, 0.03), 0.02, 0.35))
+        price = round(sum(comps.values()) * (1 + margin) / ROUNDING[category]) * ROUNDING[category]
+        rows.append({"supplier_name": name, **comps, "margin_pct": round(margin, 4),
+                     "quoted_unit_price": float(price), "quantity": cat["default_quantity"], "comment": ""})
+    return pd.DataFrame(rows)
+
+
+def add_breakdown_gaps(df: pd.DataFrame) -> pd.DataFrame:
+    """Демо-файл «с пропусками»: типичные дефекты реальных Cost Breakdown (TC-44…TC-55).
+
+    Требует ≥ 6 строк. Дефекты: пропуск компонента, пропуск маржи, маржа в «%», два пропуска,
+    нечисловое значение, расхождение формулы (+12% к цене), только цена КП, пустая строка,
+    строка без данных (отклоняется).
+    """
+    if len(df) < 6:
+        raise ValueError("Для демо с пропусками нужно ≥ 6 поставщиков.")
+    d = df.copy().astype(object)
+    d.loc[0, "manufacturing_cost"] = None
+    d.loc[0, "comment"] = "Не раскрыта стоимость производства"
+    d.loc[1, "margin_pct"] = None
+    d.loc[1, "comment"] = "Маржа не указана"
+    d.loc[2, "margin_pct"] = f"{float(df.loc[2, 'margin_pct']) * 100:.1f}%"
+    d.loc[2, "logistics_packaging_cost"] = None
+    d.loc[2, "overhead_cost"] = None
+    d.loc[2, "comment"] = "Маржа в процентах, логистика и накладные не раскрыты"
+    d.loc[3, "overhead_cost"] = "по запросу"
+    d.loc[3, "comment"] = "Текст вместо числа"
+    d.loc[4, "quoted_unit_price"] = round(float(df.loc[4, "quoted_unit_price"]) * 1.12, 2)
+    d.loc[4, "comment"] = "Цена КП не сходится с разбивкой"
+    for c in ("raw_material_cost", "manufacturing_cost", "logistics_packaging_cost", "overhead_cost", "margin_pct"):
+        d.loc[5, c] = None
+    d.loc[5, "comment"] = "Разбивка не предоставлена, только цена"
+    tail = pd.DataFrame([
+        {c: None for c in d.columns},
+        {**{c: None for c in d.columns}, "supplier_name": "Нет данных ТОО", "comment": "Пустая анкета"},
+    ])
+    return pd.concat([d, tail], ignore_index=True)
+
+
 def write_sample_files(data_dir: Path = DATA_DIR) -> list[Path]:
     data_dir.mkdir(parents=True, exist_ok=True)
     out = []
-    metal = generate_quotes("metal", n_suppliers=7, seed=7)
-    p = data_dir / "sample_quotes.csv"
-    metal.to_csv(p, index=False)
-    out.append(p)
-    p = data_dir / "sample_quotes_dirty.csv"
-    add_dirty_rows(metal).to_csv(p, index=False)
-    out.append(p)
-    for cat in ("logistics", "it_hardware"):
+    for cat in SUPPLIERS:
+        quotes = generate_quotes(cat, n_suppliers=7, seed=7)
         p = data_dir / f"sample_quotes_{cat}.csv"
-        generate_quotes(cat, n_suppliers=7, seed=7).to_csv(p, index=False)
+        quotes.to_csv(p, index=False)
+        out.append(p)
+        if cat == "maintenance_equipment":
+            p = data_dir / "sample_quotes_dirty.csv"
+            add_dirty_rows(quotes).to_csv(p, index=False)
+            out.append(p)
+        bd = generate_breakdown(cat, n_suppliers=7, seed=11)
+        p = data_dir / f"sample_breakdown_{cat}.csv"
+        add_breakdown_gaps(bd).to_csv(p, index=False)
         out.append(p)
     return out
 

@@ -6,40 +6,56 @@ import pytest
 
 from src.pricing_engine import (
     ValidationError, calculate_should_cost, discount_curve, list_categories, load_params,
-    sensitivity, trucks_needed, volume_discount, waterfall_steps,
+    COMPONENTS, sensitivity, volume_discount, waterfall_steps,
 )
 
 CATEGORIES = list(list_categories())
 
 
 # TC-01
-def test_metal_baseline_hand_calculation():
-    r = calculate_should_cost("metal", 120)
-    raw = 560 * 520
-    premium = raw * 0.04
-    processing = 12_000
-    overhead = 0.05 * (raw + premium + processing)
-    freight = 1200 * 11
-    fixed = 180_000 / 120
-    base = raw + premium + processing + overhead + freight + fixed  # пошлина 0
-    expected_unit = base * (1 - 0.02) * (1 + 0.08)  # ступень 50 т → 2%
+def test_maintenance_baseline_hand_calculation():
+    r = calculate_should_cost("maintenance_equipment", 12)
+    components = 2400 * 520
+    assembly = 8 * 6000
+    testing = 35_000
+    production = components + assembly + testing
+    warranty = 0.03 * production
+    overhead = 0.08 * production
+    freight = 90 * 520
+    packaging = 15_000
+    duty = 0.05 * (components + freight)  # база CIF
+    base = production + warranty + overhead + freight + packaging + duty
+    expected_unit = base * (1 - 0.02) * (1 + 0.12)  # ступень 5 шт → 2%
     assert r.base_cost_unit == pytest.approx(base, abs=0.01)
     assert r.discount == pytest.approx(0.02)
     assert r.should_cost_unit == pytest.approx(expected_unit, abs=0.01)
-    assert r.should_cost_total == pytest.approx(expected_unit * 120, abs=0.5)
+    assert r.should_cost_unit == pytest.approx(1_760_495.52, abs=0.01)
+    assert r.should_cost_total == pytest.approx(expected_unit * 12, abs=0.5)
     assert r.should_cost_unit_gross == pytest.approx(expected_unit * 1.16, abs=0.01)
 
 
 # TC-02
-def test_logistics_truck_count_volume_bound():
-    assert trucks_needed(10, 150, 20, 82) == 2   # объём лимитирует
-    assert trucks_needed(45, 30, 20, 82) == 3    # вес лимитирует
-    assert trucks_needed(0, 0, 20, 82) == 1      # минимум 1 ТС
-    assert trucks_needed(20, 82, 20, 82) == 1    # ровно по вместимости
-    r = calculate_should_cost("logistics", 10, {"cargo_weight_t": 10, "cargo_volume_m3": 150})
-    linehaul = r.line_items[0]
-    assert "2 ТС" in linehaul.name
-    assert linehaul.value == pytest.approx(2 * 420 * 1250)
+def test_hoses_per_metre_hand_calculation():
+    r = calculate_should_cost("industrial_hoses", 600)
+    rubber = 0.9 * 1500 * 1.04
+    wire = 0.45 * 900 * 1.04
+    fittings = 2 * 2500 / 5
+    processing = 700
+    crimping = 1500 / 5
+    overhead = 0.07 * (rubber + wire + fittings + processing + crimping)
+    freight = 120 * (0.9 + 0.45)
+    packaging = 60
+    base = rubber + wire + fittings + processing + crimping + overhead + freight + packaging  # пошлина 0
+    assert r.base_cost_unit == pytest.approx(base, abs=1e-6)
+    assert r.discount == pytest.approx(0.04)  # ступень 500 м
+    assert r.should_cost_unit == pytest.approx(base * 0.96 * 1.12, abs=1e-6)
+    assert "fx_rate" not in r.inputs_used  # все ставки в KZT
+
+
+def test_hoses_longer_assembly_spreads_fittings():
+    short = calculate_should_cost("industrial_hoses", 600, {"assembly_length_m": 1})
+    long_ = calculate_should_cost("industrial_hoses", 600, {"assembly_length_m": 20})
+    assert short.should_cost_unit > long_.should_cost_unit
 
 
 # TC-03
@@ -47,6 +63,7 @@ def test_it_duty_on_cif_value():
     r = calculate_should_cost("it_hardware", 5, {"duty_rate": 0.05})
     items = {li.name: li.value for li in r.line_items}
     cif = items["Железо (net от прайса)"] + items["Доставка"] + items["Страховка"]
+    assert items["Конфигурация и сборка (CTO)"] == pytest.approx(80 * 520)
     assert items["Пошлина"] == pytest.approx(0.05 * cif)
     assert items["Железо (net от прайса)"] == pytest.approx(9800 * 0.75 * 520)
 
@@ -62,13 +79,14 @@ def test_zero_or_negative_quantity_blocked(category, q):
 def test_missing_quantity_blocked():
     for q in (None, float("nan"), ""):
         with pytest.raises(ValidationError, match="обязателен"):
-            calculate_should_cost("metal", q)
+            calculate_should_cost("maintenance_equipment", q)
 
 
 # TC-05
 @pytest.mark.parametrize("category,param", [
-    ("metal", "base_price_usd"), ("metal", "target_margin"), ("metal", "duty_rate"),
-    ("logistics", "rate_per_km"), ("logistics", "distance_km"),
+    ("maintenance_equipment", "components_usd"), ("maintenance_equipment", "target_margin"),
+    ("maintenance_equipment", "duty_rate"),
+    ("industrial_hoses", "rubber_price_kzt_per_kg"), ("industrial_hoses", "processing_cost_per_m"),
     ("it_hardware", "list_price_usd"), ("it_hardware", "overhead_rate"),
 ])
 def test_negative_values_rejected(category, param):
@@ -79,18 +97,18 @@ def test_negative_values_rejected(category, param):
 
 def test_multiple_errors_reported_together():
     with pytest.raises(ValidationError) as exc:
-        calculate_should_cost("metal", 0, {"base_price_usd": -1, "target_margin": -0.1})
+        calculate_should_cost("maintenance_equipment", 0, {"components_usd": -1, "target_margin": -0.1})
     assert len(exc.value.errors) == 3
 
 
 # TC-06
 @pytest.mark.parametrize("missing", [None, float("nan"), np.nan, ""])
 def test_missing_optional_uses_proxy_and_flags(missing):
-    r = calculate_should_cost("metal", 120, {"distance_km": missing, "base_price_usd": 600})
+    r = calculate_should_cost("maintenance_equipment", 12, {"assembly_hours": missing, "components_usd": 2500})
     proxied = {a.param for a in r.assumptions}
-    assert "distance_km" in proxied
-    assert "base_price_usd" not in proxied
-    assert r.inputs_used["distance_km"] == 1200.0
+    assert "assembly_hours" in proxied
+    assert "components_usd" not in proxied
+    assert r.inputs_used["assembly_hours"] == 8.0
     assert r.uses_proxy
 
 
@@ -103,25 +121,26 @@ def test_no_proxy_when_all_inputs_given():
 
 
 def test_category_override_defaults_applied():
-    r = calculate_should_cost("logistics", 10)
-    assert r.inputs_used["target_margin"] == 0.10
-    assert "fx_rate" not in r.inputs_used  # ставки логистики в KZT, курс не нужен
+    r = calculate_should_cost("industrial_hoses", 10)
+    assert r.inputs_used["target_margin"] == 0.12
+    assert r.inputs_used["overhead_rate"] == 0.07
+    assert "fx_rate" not in r.inputs_used  # ставки рукавов в KZT, курс не нужен
 
 
 # TC-07
 def test_non_numeric_input_rejected():
     with pytest.raises(ValidationError, match="числом"):
-        calculate_should_cost("metal", 100, {"base_price_usd": "abc"})
+        calculate_should_cost("maintenance_equipment", 100, {"components_usd": "abc"})
     with pytest.raises(ValidationError, match="числом"):
-        calculate_should_cost("metal", "сто")
+        calculate_should_cost("maintenance_equipment", "сто")
     with pytest.raises(ValidationError, match="конечным"):
-        calculate_should_cost("metal", 100, {"base_price_usd": float("inf")})
+        calculate_should_cost("maintenance_equipment", 100, {"components_usd": float("inf")})
 
 
 def test_ru_formatted_string_inputs_accepted():
-    r = calculate_should_cost("metal", "1 000", {"base_price_usd": "560,5"})
+    r = calculate_should_cost("maintenance_equipment", "1 000", {"components_usd": "2400,5"})
     assert r.quantity == 1000
-    assert r.inputs_used["base_price_usd"] == 560.5
+    assert r.inputs_used["components_usd"] == 2400.5
 
 
 # TC-08
@@ -152,7 +171,7 @@ def test_discount_monotonic(category):
 # TC-10
 def test_max_discount_above_limit_rejected():
     with pytest.raises(ValidationError):
-        calculate_should_cost("metal", 10, {"max_discount": 0.9})
+        calculate_should_cost("maintenance_equipment", 10, {"max_discount": 0.9})
 
 
 # TC-11
@@ -185,16 +204,33 @@ def test_zero_margin_equals_base():
     assert r.should_cost_unit == pytest.approx(r.base_cost_unit)
 
 
-def test_fixed_order_cost_creates_scale_effect():
-    small = calculate_should_cost("metal", 5, {"fixed_order_cost": 500_000})
-    large = calculate_should_cost("metal", 40, {"fixed_order_cost": 500_000})
-    assert small.should_cost_unit > large.should_cost_unit  # обе в ступени без скидки
+@pytest.mark.parametrize("category", CATEGORIES)
+def test_component_structure_reconciles_to_should_cost(category):
+    """BR-18: эталонная структура Cost Breakdown × (1 + маржа) = Should-Cost."""
+    r = calculate_should_cost(category, 250)
+    st = r.component_structure()
+    assert sum(st[c] for c in COMPONENTS) * (1 + st["margin_pct"]) == pytest.approx(r.should_cost_unit)
+    assert {li.component for li in r.line_items} <= set(COMPONENTS)
+
+
+@pytest.mark.parametrize("category", CATEGORIES)
+def test_breakdown_norms_match_reference_model(category):
+    """A-16: нормы автозаполнения откалиброваны по эталонной модели (±1.5 п.п.)."""
+    params = load_params()
+    norms = params["categories"][category]["breakdown_norms"]
+    assert sum(norms[c] for c in COMPONENTS) == pytest.approx(1.0)
+    r = calculate_should_cost(category, params["categories"][category]["default_quantity"])
+    st = r.component_structure()
+    total = sum(st[c] for c in COMPONENTS)
+    for c in COMPONENTS:
+        assert st[c] / total == pytest.approx(norms[c], abs=0.015)
+    assert norms["margin_pct"] == pytest.approx(r.target_margin)
 
 
 # TC-14
 def test_sensitivity_ranks_price_driver_first():
-    s = sensitivity("metal", 120)
-    assert s.iloc[0]["param"] in {"base_price_usd", "fx_rate"}
+    s = sensitivity("maintenance_equipment", 12)
+    assert s.iloc[0]["param"] in {"components_usd", "fx_rate"}
     assert (s["sc_high"] >= s["sc_low"] - 1e-9).all()
     assert {"vat_rate", "max_discount"}.isdisjoint(set(s["param"]))
     s_it = sensitivity("it_hardware", 20)
